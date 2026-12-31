@@ -2,6 +2,7 @@
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school'];
 // v6: no hardcoded seed/sample data. New users start completely empty.
+// v8: iPhone-native label file pickers, upload first, sticky save, GIS timeout/origin help.
 // v7: Documents upload file/photo to user's Google Drive (or manual link).
 // Known seed ids shipped in v1-v5, removed on migration; user-added
 // records (timestamp uids) are always preserved.
@@ -9,7 +10,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1']};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:7,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:8,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -22,7 +23,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=7;
+db.version=8;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -131,21 +132,23 @@ function openAdd(kind){
  <label>Name</label><input id="fName" placeholder="e.g. EB bill"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric">
  <label>Date</label><input id="fDate" type="date" value="${new Date().toISOString().slice(0,10)}">
  <label><input id="fEmi" type="checkbox" style="width:auto"> Monthly EMI</label>`
- :kind==='docs'?`<label>Name</label><input id="fName" placeholder="e.g. Aadhaar card">
- <label>Upload to your Google Drive (optional)</label>
- <div class="seg"><button type="button" id="docPick">📁 Choose file</button><button type="button" id="docCamera">📷 Take photo</button></div>
- <input id="fFile" type="file" hidden>
- <input id="fCamera" type="file" accept="image/*" capture="environment" hidden>
- <p id="fFileInfo" class="hint">No file chosen. PDF, photo or any file from your phone.</p>
+ :kind==='docs'?`<p class="hint big-hint">Step 1: choose from phone. Step 2: tap Upload to Drive &amp; Save below.</p>
+ <div class="uploadgrid">
+ <label class="uploadbtn" for="fFile" id="docPick">📁<b>Choose file</b><small>PDF / photo / any file</small></label>
+ <label class="uploadbtn" for="fCamera" id="docCamera">📷<b>Take photo</b><small>Use camera now</small></label></div>
+ <input class="fileinput" id="fFile" type="file" accept="*/*">
+ <input class="fileinput" id="fCamera" type="file" accept="image/*" capture="environment">
+ <p id="fFileInfo" class="fileinfo" role="status" aria-live="polite">No file chosen yet. Tap Choose file or Take photo above.</p>
  <button type="button" class="ghost" id="fFileRemove" hidden>Remove chosen file</button>
+ <label>Name</label><input id="fName" placeholder="e.g. Aadhaar card">
  <label>Or paste Google Drive / manual link (optional)</label>
  <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…">
  <label>Note</label><input id="fNote" placeholder="Optional note">
  <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`
  :`<label>Name</label><input id="fName"><label>${kind==='reminders'?'When':'Note'}</label><input id="fNote">`}
  <button class="primary" id="fSave">Save</button><button class="ghost" id="fCancel">Cancel</button></div>`;
- sheet.hidden=false;
- const close=()=>sheet.hidden=true;
+ sheet.hidden=false;document.body.classList.add('sheetopen');const panel=sheet.querySelector('.panel');if(panel)panel.scrollTop=0;prepareDrive();
+ const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('fCancel').onclick=close;
  if(kind==='money'){const e=document.getElementById('segE'),i=document.getElementById('segI');
   e.onclick=()=>{type='expense';e.classList.add('on');i.classList.remove('on')};
@@ -162,8 +165,9 @@ function openAdd(kind){
    saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':'Save document';
    const nm=document.getElementById('fName');
    if(chosenFile&&!nm.value.trim())nm.value=chosenFile.name.replace(/\.[^.]+$/,'')};
-  document.getElementById('docPick').onclick=()=>fi.click();
-  document.getElementById('docCamera').onclick=()=>fc.click();
+  const st=document.getElementById('docStatus');
+  document.getElementById('docPick').addEventListener('click',()=>{fi.value='';info.textContent='Opening phone files… choose one file.';st.textContent=''});
+  document.getElementById('docCamera').addEventListener('click',()=>{fc.value='';info.textContent='Opening camera… take photo.';st.textContent=''});
   fi.onchange=()=>setFile(fi.files[0]);fc.onchange=()=>setFile(fc.files[0]);
   rm.onclick=()=>{fi.value='';fc.value='';setFile(null)};
   saveBtn.textContent='Save document'}
@@ -180,8 +184,7 @@ function openAdd(kind){
    save();close();render();toast('Document saved ✓');return}
   const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
   btn.disabled=true;btn.textContent='Opening Google sign-in…';
-  status.textContent=driveState.connected?'Uploading to your Google Drive…'
-   :'Connect Google Drive to upload this document…';
+  status.textContent='Opening Google sign-in… choose your account. If Google shows origin error for '+location.origin+', that origin must be added in Google Cloud Console.';
   let tokenPromise;
   try{tokenPromise=ensureTokenFromTap()} // synchronous popup inside this tap (iPhone)
   catch(e){btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
@@ -241,7 +244,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:7,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:8,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
@@ -252,7 +255,7 @@ function mergeBackup(raw){
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
  if(incoming.settings&&String(incoming.settings.familyName||'').trim())
   db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=7;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=8;
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
 let gisPromise=null;
@@ -286,6 +289,7 @@ function friendlyDriveError(e){
  if(m.includes('popup_closed'))return 'Google sign-in was closed before finishing. Tap Connect and choose your account.';
  if(m.includes('drive_auth_expired'))return 'Google sign-in expired. Tap Upload again and choose your account.';
  if(m.includes('drive_upload'))return 'Upload to Google Drive did not finish ('+m+'). Check internet.';
+ if(m.includes('google_timeout_origin')||m.includes('origin')||m.includes('idpiframe')||m.includes('unknown'))return 'Google did not finish sign-in. If Google showed origin error, add '+location.origin+' to Authorized JavaScript origins in Google Cloud Console, then tap again.';
  if(m.includes('gis_'))return 'Google sign-in could not load (network?). Check internet and tap Connect again.';
  return 'Google sign-in did not complete ('+m+'). If origin error, add '+location.origin+' to OAuth Authorized JavaScript origins.'}
 function setDriveBusy(btn,label){
@@ -301,6 +305,8 @@ function requestDriveToken(interactive){
   return prepareDrive().then(ok=>{if(!ok)throw new Error('gis_load_failed');
    throw new Error('gis_just_loaded')})}
  return new Promise((res,rej)=>{
+  const timer=setTimeout(()=>rej(new Error('google_timeout_origin')),90000);
+  const done=f=>v=>{clearTimeout(timer);f(v)};res=done(res);rej=done(rej);
   client.callback=r=>{if(r?.access_token){driveToken=r.access_token;
     driveTokenExp=Date.now()+(((+r.expires_in)||3600)-60)*1000;res(driveToken)}
    else rej(new Error(r?.error||'token_failed'))};
