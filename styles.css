@@ -69,3 +69,5 @@ body.sheetopen{overflow:hidden}
 
 .importbtn{border-color:#f2c14e!important;color:#f2c14e!important;font-weight:800}
 .docbtn:disabled{opacity:.55}
+
+#fDocType{font-weight:700;color:#f2c14e;min-height:52px}

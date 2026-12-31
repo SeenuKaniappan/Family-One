@@ -1,6 +1,11 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school'];
+// v10: Add document predefined Indian document-type dropdown (fills name, editable).
+const DOC_TYPES=['Aadhaar','PAN','Driving Licence','Passport','Voter ID','Ration Card',
+'Birth Certificate','Marriage Certificate','RC Book','Vehicle Insurance','PUC',
+'Health Insurance','Bank Passbook','Property / House Papers','EB Bill','Gas Connection',
+'School Certificate','Degree Certificate','Employment ID','Other'];
 // v6: no hardcoded seed/sample data. New users start completely empty.
 // v9: Import from Google Drive (Picker if API key set, else app-created list + paste link).
 // v8: iPhone-native label file pickers, upload first, sticky save, GIS timeout/origin help.
@@ -11,7 +16,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1']};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:9,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:10,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -24,7 +29,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=9;
+db.version=10;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -33,7 +38,7 @@ const fmtSize=n=>{n=+n||0;if(!n)return'';if(n<1024)return n+' B';if(n<1048576)re
 const safeLink=s=>{s=String(s||'').trim();if(!s)return'';if(!/^https?:\/\//i.test(s))s='https://'+s;
  try{const u=new URL(s);return /^https?:$/.test(u.protocol)?u.href:''}catch{return''}};
 const docLink=d=>safeLink(d.driveLink||d.link||'');
-const docSub=d=>[d.fileName,d.size?fmtSize(d.size):'',d.note||'',
+const docSub=d=>[(d.docType&&d.docType!==d.name)?d.docType:'',d.fileName,d.size?fmtSize(d.size):'',d.note||'',
  d.driveFileId?'In Google Drive ✓':(d.link?'Link saved':'')].filter(Boolean).join(' · ');
 let screen='home';
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings']];
@@ -140,7 +145,9 @@ function openAdd(kind){
  <label>Name</label><input id="fName" placeholder="e.g. EB bill"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric">
  <label>Date</label><input id="fDate" type="date" value="${new Date().toISOString().slice(0,10)}">
  <label><input id="fEmi" type="checkbox" style="width:auto"> Monthly EMI</label>`
- :kind==='docs'?`<p class="hint big-hint">Step 1: choose from phone. Step 2: tap Upload to Drive &amp; Save below.</p>
+ :kind==='docs'?`<label>Document type</label>
+ <select id="fDocType"><option value="">Select document type</option>${DOC_TYPES.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
+ <p class="hint big-hint">Step 1: select type above. Step 2: choose from phone. Step 3: tap Upload to Drive &amp; Save below.</p>
  <div class="uploadgrid">
  <label class="uploadbtn" for="fFile" id="docPick">📁<b>Choose file</b><small>PDF / photo / any file</small></label>
  <label class="uploadbtn" for="fCamera" id="docCamera">📷<b>Take photo</b><small>Use camera now</small></label></div>
@@ -173,6 +180,11 @@ function openAdd(kind){
    saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':'Save document';
    const nm=document.getElementById('fName');
    if(chosenFile&&!nm.value.trim())nm.value=chosenFile.name.replace(/\.[^.]+$/,'')};
+  const typeSel=document.getElementById('fDocType'),nameInput=document.getElementById('fName');
+  typeSel.onchange=()=>{const t=typeSel.value;
+   if(t&&t!=='Other'){nameInput.value=t;nameInput.placeholder='e.g. Aadhaar card'}
+   else if(t==='Other'){if(DOC_TYPES.includes(nameInput.value.trim()))nameInput.value='';
+    nameInput.placeholder='Type document name';nameInput.focus()}};
   const st=document.getElementById('docStatus');
   document.getElementById('docPick').addEventListener('click',()=>{fi.value='';info.textContent='Opening phone files… choose one file.';st.textContent=''});
   document.getElementById('docCamera').addEventListener('click',()=>{fc.value='';info.textContent='Opening camera… take photo.';st.textContent=''});
@@ -187,8 +199,9 @@ function openAdd(kind){
   const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
   if(linkRaw&&!link)return toast('Enter a valid link');
   const note=document.getElementById('fNote').value.trim();
+  const docType=document.getElementById('fDocType').value;
   if(!chosenFile){ // manual link / note only
-   db.docs.unshift({id:uid(),name,note,link,source:link?'manual-link':'note',createdAt:Date.now()});
+   db.docs.unshift({id:uid(),name,docType,note,link,source:link?'manual-link':'note',createdAt:Date.now()});
    save();close();render();toast('Document saved ✓');return}
   const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
   btn.disabled=true;btn.textContent='Opening Google sign-in…';
@@ -200,7 +213,7 @@ function openAdd(kind){
   tokenPromise.then(async()=>{
    btn.textContent='Uploading to Google Drive…';status.textContent='Uploading '+chosenFile.name+' to your Google Drive…';
    const meta=await uploadDocumentToDrive(chosenFile);
-   db.docs.unshift({id:uid(),name,note,link:meta.webViewLink||link,driveLink:meta.webViewLink||'',
+   db.docs.unshift({id:uid(),name,docType,note,link:meta.webViewLink||link,driveLink:meta.webViewLink||'',
     driveFileId:meta.id,fileName:meta.name||chosenFile.name,
     mimeType:meta.mimeType||chosenFile.type||'',size:+meta.size||chosenFile.size||0,
     uploadedAt:Date.now(),source:'drive-upload',createdAt:Date.now()});
@@ -252,7 +265,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:9,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:10,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
@@ -263,7 +276,7 @@ function mergeBackup(raw){
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
  if(incoming.settings&&String(incoming.settings.familyName||'').trim())
   db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=9;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=10;
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
 let gisPromise=null;
