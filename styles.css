@@ -23,3 +23,22 @@ input,select,textarea{width:100%;padding:13px;border-radius:12px;border:1px soli
 .seg{display:flex;gap:8px}.seg button{flex:1;padding:12px;border-radius:12px;border:1px solid #1d5a50;background:#123f39;color:#9fd8c9;font-weight:700}.seg button.on{background:#f2c14e;color:#231a00}
 #toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:#f2c14e;color:#231a00;padding:12px 18px;border-radius:14px;font-weight:700;z-index:9}
 .done{opacity:.55;text-decoration:line-through}.alert{border:1.5px dashed #f2c14e;border-radius:14px;padding:13px;margin-top:14px}
+
+.greet{margin:4px 0 12px}.greet b{display:block;font-size:24px;color:#f2c14e}.greet span{color:#9fd8c9;font-size:14px}
+.summary{display:flex;gap:8px;background:#0e4d43;border:1px solid #1d5a50;border-radius:16px;padding:12px 14px;margin-bottom:14px}
+.summary span{flex:1;color:#9fd8c9;font-size:12px}.summary b{display:block;color:#eafff8;font-size:16px;margin-top:2px}.summary b.gold{color:#f2c14e}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.card{background:linear-gradient(160deg,#14473f,#0d332e);border:1px solid #1d5a50;border-radius:18px;padding:15px 14px;text-align:left;color:inherit;min-height:138px;display:flex;flex-direction:column;gap:3px}
+.card:active{transform:scale(.98)}.cardicon{font-size:27px}.card b{font-size:17px}
+.card small{color:#9fd8c9;font-size:12.5px;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.card em{margin-top:auto;font-style:normal;color:#f2c14e;font-weight:700;font-size:13px}
+.addcard{border:1.5px dashed #f2c14e;background:#123f39}
+
+.backupicon{margin-left:0}
+.nexttoday{width:100%;display:flex;align-items:center;gap:10px;background:#0e4d43;border:1px solid #1d5a50;border-radius:16px;padding:13px 14px;color:inherit;text-align:left}
+.nexttoday span{color:#f2c14e;font-size:12px;font-weight:800;text-transform:uppercase}.nexttoday b{flex:1;font-size:15px}.nexttoday em{color:#f2c14e;font-style:normal;font-size:22px}
+.allcards{margin-top:16px}
+.billscard{grid-column:1/-1;min-height:92px;flex-direction:row;align-items:center;border-color:#f2c14e}
+.billtext{flex:1;display:flex;flex-direction:column;gap:3px}.billscard em{margin-top:0}
+.settingsbox{background:#123f39;border:1px solid #1d5a50;border-radius:18px;padding:16px;margin-bottom:12px}
+.settingsbox h3{margin-top:0}.settingsbox p{color:#9fd8c9;font-size:14px}

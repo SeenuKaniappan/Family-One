@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const seed={version:1,
+const seed={version:3,settings:{familyName:'Seenu family'},
 money:[
 {id:'m1',type:'income',name:'TATA credit',amount:69992,date:'2026-12-31'},
 {id:'m2',type:'income',name:'Olympia Opaline rent',amount:17600,date:'2026-12-31'},
@@ -23,23 +23,37 @@ medical:[{id:'md1',name:'Harini',note:'Leg ointment nightly 9 PM'}],
 school:[{id:'s1',name:'Harini Class 2',note:'5 English words daily · Bharatanatyam · drawing'}]};
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))||clone(seed)}catch{db=clone(seed)}
-for(const k of Object.keys(seed)) if(!Array.isArray(db[k])&&k!=='version')db[k]=clone(seed[k]);
+for(const k of Object.keys(seed)) if(!Array.isArray(db[k])&&k!=='version'&&k!=='settings')db[k]=clone(seed[k]);
+if(!db.settings||typeof db.settings!=='object')db.settings=clone(seed.settings);
+if(!String(db.settings.familyName||'').trim())db.settings.familyName='Seenu family';
 const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 let screen='home';
-const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School']];
+const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings']];
 const totals=()=>{let i=0,e=0;db.money.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;setTimeout(()=>el.hidden=true,2200)}
 function rows(list,fn){return list.length?list.map(fn).join(''):'<div class="row">Nothing yet</div>'}
 function render(){
  document.getElementById('subtitle').textContent=screens.find(s=>s[0]===screen)[2];
  const t=totals(),app=document.getElementById('app');let h='';
- if(screen==='home'){h=`<div class="hero"><small>Balance</small><b>${fmt(t.b)}</b><span>Income ${fmt(t.i)} · Expense ${fmt(t.e)}</span></div>
- <h3>Today / reminders</h3>${rows(db.reminders.filter(r=>!r.done).slice(0,4),r=>`<div class="row"><span>${esc(r.name)}<small>${esc(r.when)}</small></span><em>›</em></div>`)}
- <div class="tiles">${screens.slice(1).map(s=>`<button data-go="${s[0]}">${s[1]}<span>${s[2]}</span></button>`).join('')}</div>
- <button class="primary" data-add="money">+ Add income / expense</button>`}
+ if(screen==='home'){
+  const emi=db.money.filter(m=>m.emi),emiTotal=emi.reduce((a,m)=>a+ +m.amount,0);
+  const nextRem=db.reminders.find(r=>!r.done);
+  const card=(go,icon,title,line1,line2)=>`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
+  h=`<div class="greet"><b>Welcome, ${esc(db.settings.familyName)}</b><span>Everything for your home, in one place.</span></div>
+  ${nextRem?`<button class="nexttoday" data-go="reminders"><span>Next today</span><b>${esc(nextRem.name)} · ${esc(nextRem.when)}</b><em>›</em></button>`:''}
+  <h3 class="allcards">All cards</h3>
+  <div class="cards">
+  ${card('money','💰','Money',`Balance ${fmt(t.b)} this month`,`Income ${fmt(t.i)} · Expense ${fmt(t.e)}`)}
+  ${card('family','👨‍👩‍👧‍👦','Family',db.people.map(x=>esc(x.name)).slice(0,4).join(' · '),`${db.people.length} members`)}
+  ${card('docs','📁','Documents','Aadhaar, RC, house papers',`${db.docs.length} documents saved`)}
+  ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
+  ${card('medical','🏥','Medical','Records & emergency card',db.medical[0]?esc(db.medical[0].name)+' — '+esc(db.medical[0].note):'No notes yet')}
+  ${card('school','🎒','School',db.school[0]?esc(db.school[0].name):'No notes yet',db.school[0]?esc(db.school[0].note):'Homework · Fees · Words')}
+  <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${emi.length} EMIs · ${fmt(emiTotal)} monthly · Next EMI due day ${Math.min(...emi.map(m=>m.dueDay||31))}</small></span><em>Pay ›</em></button>
+  </div>`}
  if(screen==='money'){h=`<div class="hero"><small>Balance</small><b>${fmt(t.b)}</b><span>Income ${fmt(t.i)} · Expense ${fmt(t.e)}</span></div>
  <button class="primary" data-add="money">+ Add income / expense</button><h3>EMI list</h3>
  ${rows(db.money.filter(m=>m.emi),m=>`<div class="row"><span>${esc(m.name)}<small>Due day ${m.dueDay||'-'} monthly</small></span><em>${fmt(m.amount)}</em></div>`)}
@@ -56,6 +70,12 @@ function render(){
   rows(db.medical,m=>`<div class="row"><span>🏥 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`)}
  if(screen==='school'){h=`<button class="primary" data-add="school">+ Add school note</button>`+
   rows(db.school,m=>`<div class="row"><span>🎒 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`)}
+ if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
+ <label for="familyName">Name shown on Home</label>
+ <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="Seenu family">
+ <button class="primary" id="saveSettings">Save settings</button>
+ <p>Saved on this phone and included in backup.</p></div>
+ <button class="ghost" id="settingsBackup">Backup / Restore</button>`}
  app.innerHTML=h;
  document.getElementById('nav').innerHTML=
   `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
@@ -67,6 +87,10 @@ function render(){
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openAdd(b.dataset.add));
  document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>{const r=db.reminders.find(x=>x.id===b.dataset.toggle);r.done=!r.done;save();render()});
  document.querySelectorAll('[data-del-money]').forEach(b=>b.onclick=()=>{if(confirm('Delete this entry?')){db.money=db.money.filter(x=>x.id!==b.dataset.delMoney);save();render();toast('Deleted')}});
+ const saveSettings=document.getElementById('saveSettings');
+ if(saveSettings)saveSettings.onclick=()=>{const v=document.getElementById('familyName').value.trim();if(!v)return toast('Enter family name');db.settings.familyName=v;save();render();toast('Settings saved ✓')};
+ const settingsBackup=document.getElementById('settingsBackup');
+ if(settingsBackup)settingsBackup.onclick=()=>document.getElementById('backupBtn').click();
 }
 function openAdd(kind){
  const sheet=document.getElementById('sheet');let type='expense';
@@ -92,6 +116,7 @@ function openAdd(kind){
   else db[kind].push({id:uid(),name,note:document.getElementById('fNote').value});
   save();close();render();toast('Saved ✓')};
 }
+document.getElementById('settingsBtn').onclick=()=>{screen='settings';render();scrollTo(0,0)};
 document.getElementById('backupBtn').onclick=()=>{
  const sheet=document.getElementById('sheet');
  sheet.innerHTML=`<div class="panel"><h2>Backup</h2>
@@ -105,6 +130,7 @@ document.getElementById('backupBtn').onclick=()=>{
  document.getElementById('imp').onchange=async e=>{try{const incoming=JSON.parse(await e.target.files[0].text());
   for(const k of['money','people','docs','reminders','medical','school'])if(Array.isArray(incoming[k])){
    const ids=new Set(db[k].map(x=>x.id));incoming[k].forEach(x=>{if(!ids.has(x.id))db[k].push(x)})}
+  if(incoming.settings&&String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim();
   save();sheet.hidden=true;render();toast('Backup imported ✓')}catch{toast('Import failed')}};
 };
 save();render();
