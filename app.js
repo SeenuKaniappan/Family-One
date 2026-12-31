@@ -1,6 +1,7 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
+// v29: Drive-to-app sync (Family One subfolders=sections, files=records by Drive id).
 // v28: compact Home slider without gold progress line (auto-rotate kept).
 // v27: ONE compact Home slider for medical/bills/reminders/docs/homework/school alerts.
 // v26: face/biometric unlock (WebAuthn Face ID/Touch ID + Android BiometricPrompt), PIN fallback.
@@ -46,7 +47,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:28,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:29,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -67,7 +68,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=28;
+db.version=29;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -157,7 +158,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v28';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v29';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -971,7 +972,7 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
 let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All',selectedSectionId=null,customOwnerFilter='All';
-const customSub=x=>[x.owner?'👤 '+x.owner:'',x.date?fmtDate(x.date):'',
+const customSub=x=>[x.driveMissing?'⚠️ Not seen in Drive — app record kept':'',x.owner?'👤 '+x.owner:'',x.date?fmtDate(x.date):'',
  expiryInfo(x)?.label||'',+x.amount?fmt(x.amount):'',x.note||''].filter(Boolean).join(' · ');
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
@@ -1015,7 +1016,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v28 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v29 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1138,6 +1139,9 @@ function render(){
  <p class="hint">📁 Section folders: each section gets a same-name folder inside <b>Family One</b> in Drive. ${(db.sections||[]).filter(x=>x.driveFolderId).length} of ${(db.sections||[]).length} section folders created${(db.sections||[]).some(x=>!x.driveFolderId)?' · '+(db.sections||[]).filter(x=>!x.driveFolderId).length+' pending':''}. Uploads in a section go to its folder.</p>
  <p class="hint">🛡️ Deleting in this app (record, Trash delete-forever, or section) only removes it from the app. It never deletes any file or folder from Google Drive.</p>
  ${driveState.connected&&(db.sections||[]).some(x=>!x.driveFolderId)?'<button type="button" class="ghost" id="driveCreateSectionFolders">📁 Create Drive folders for all sections</button>':''}
+ <p class="hint">🔄 <b>Drive → app sync:</b> folders inside <b>Family One</b> in Drive become sections; files inside become records. Renamed/moved files update by Drive file ID. If a file is deleted in Drive, the app record is kept and marked “Not seen in Drive”. ${driveState.lastDriveScanAt?'Last Drive scan: '+esc(new Date(driveState.lastDriveScanAt).toLocaleString('en-IN'))+'.':''}</p>
+ <p class="hint">⚠️ Google privacy limit (drive.file): the app can only see Drive files/folders it created or that you opened/chose with the app. A folder/file you create manually in Drive may be invisible to the app until it is opened/chosen through the app/Picker — then Sync from Drive can bring it in.</p>
+ <button type="button" class="ghost" id="driveSyncFrom">🔄 Sync from Drive — folders &amp; files into app</button>
  <label class="toggle"><input type="checkbox" id="driveAuto" ${driveState.autoBackupEnabled!==false?'checked':''}> Auto backup after every change</label>
  ${driveState.connected?`<button type="button" class="primary" id="driveBackupNow">☁️ Backup now — everything</button>
  <button type="button" class="ghost" id="driveRestore">⬆️ Restore from Google Drive</button>
@@ -1183,7 +1187,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v28</p></div>`}
+ <p class="footer">Family One v29</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1311,6 +1315,7 @@ save();render();toast('Settings saved ✓')};
  const dbn=document.getElementById('driveBackupNow');if(dbn)dbn.onclick=ev=>backupAllToDrive(ev.currentTarget);
  const dr=document.getElementById('driveRestore');if(dr)dr.onclick=ev=>restoreFromDrive(ev.currentTarget);
  const dd=document.getElementById('driveDisconnect');if(dd)dd.onclick=()=>disconnectDrive();
+ const dsf=document.getElementById('driveSyncFrom');if(dsf)dsf.onclick=ev=>syncFromDrive(ev.currentTarget);
  const da=document.getElementById('driveAuto');if(da)da.onchange=()=>{driveState.autoBackupEnabled=da.checked;saveDriveState();toast('Auto backup '+(da.checked?'ON':'OFF'));if(da.checked)scheduleDriveAuto();render()};
  const pks=document.getElementById('pickerKeySave');if(pks)pks.onclick=()=>{driveState.pickerApiKey=document.getElementById('pickerApiKey').value.trim();saveDriveState();toast(driveState.pickerApiKey?'Picker API key saved':'Picker API key cleared')};
  const dcs=document.getElementById('driveClientSave');if(dcs)dcs.onclick=()=>{driveState.clientId=document.getElementById('driveClientId').value.trim();driveTokenClient=null;driveTokenClientFor='';saveDriveState();prepareDrive();toast('Client ID saved')};
@@ -2300,7 +2305,7 @@ const DEFAULT_DRIVE_CLIENT_ID='328388463158-veackjlp5017sm5n6kvk54v6pb4lshpm.app
 let driveState={};try{driveState=JSON.parse(localStorage.getItem(DRIVE_KEY))||{}}catch{driveState={}}
 driveState={clientId:String(driveState.clientId||''),connected:driveState.connected===true,
  fileId:String(driveState.fileId||''),lastSyncedAt:+driveState.lastSyncedAt||0,
- pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false,pickerApiKey:String(driveState.pickerApiKey||''),familyFolderId:String(driveState.familyFolderId||''),familyFolderLink:String(driveState.familyFolderLink||'')};
+ pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false,pickerApiKey:String(driveState.pickerApiKey||''),familyFolderId:String(driveState.familyFolderId||''),familyFolderLink:String(driveState.familyFolderLink||''),lastDriveScanAt:+driveState.lastDriveScanAt||0};
 let driveToken='',driveTokenExp=0,driveTokenClient=null,driveTokenClientFor='',driveTimer=null,driveBusy=false,driveQueued=false,driveMsg='';
 const saveDriveState=()=>localStorage.setItem(DRIVE_KEY,JSON.stringify(driveState));
 const driveClientId=()=>driveState.clientId.trim()||DEFAULT_DRIVE_CLIENT_ID;
@@ -2309,7 +2314,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:28,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:29,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2341,7 +2346,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=28;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=29;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
@@ -2466,6 +2471,138 @@ async function createMissingSectionDriveFolders(){
   if(n&&document.getElementById('sheet')?.hidden)render();return n})()
   .finally(()=>{missingFoldersPromise=null});
  return missingFoldersPromise}
+
+// ---- v29 Drive -> app sync ----
+// Family One/<Folder>/<file>  =>  section <Folder> + record for <file>.
+// Identity is the Drive file ID: duplicates skipped, rename/move updates the
+// same record. Drive deletion NEVER deletes the app record (marked missing).
+// App deletion NEVER deletes Drive (no Drive DELETE anywhere in this app).
+// drive.file scope: only app-created/opened files are visible; manually
+// created Drive folders/files may be invisible until opened/chosen via app.
+async function listDriveChildren(parentId){
+ const out=[];let pageToken='';
+ do{
+  const q="'"+driveQueryEscape(parentId)+"' in parents and trashed=false";
+  const r=await driveFetch('https://www.googleapis.com/drive/v3/files?q='+encodeURIComponent(q)+
+   '&fields=nextPageToken,files(id,name,mimeType,webViewLink,createdTime,modifiedTime,parents,size)&spaces=drive&orderBy=name&pageSize=1000'+
+   (pageToken?'&pageToken='+encodeURIComponent(pageToken):''));
+  if(!r.ok)throw new Error('drive_scan_list_'+r.status);
+  const d=await r.json();out.push(...(d.files||[]));pageToken=d.nextPageToken||'';
+ }while(pageToken);
+ return out}
+const driveRecordBaseName=n=>String(n||'Drive file').replace(/\.[^.]+$/,'')||'Drive file';
+function findCustomByDriveId(fileId){
+ for(const sec of db.sections||[]){const l=customList(sec.id);
+  const i=l.findIndex(x=>x&&(String(x.driveFileId||'')===String(fileId)||
+   (x.link&&String(x.link).includes('/file/d/'+fileId))||
+   (x.driveLink&&String(x.driveLink).includes('/file/d/'+fileId))));
+  if(i>=0)return{sec,list:l,index:i,record:l[i]}}
+ return null}
+let driveScanPromise=null;
+async function scanDriveToApp(opts={}){
+ if(driveScanPromise)return driveScanPromise;
+ if(!driveState.connected)throw new Error('drive_not_connected');
+ driveScanPromise=(async()=>{
+  const parent=await ensureFamilyDriveFolder();
+  if(!parent||!parent.id)throw new Error('drive_family_folder_missing');
+  const counts={sectionsCreated:0,sectionsSeen:0,added:0,updated:0,moved:0,missing:0,skipped:0,filesSeen:0,foldersSeen:0};
+  const seenFileIds=new Set(),scannedFolderIds=new Set();
+  let changed=false;
+  async function scanFolder(folder,depth){
+   if(!folder||!folder.id||depth>3)return;
+   scannedFolderIds.add(folder.id);counts.foldersSeen++;
+   let sec=(db.sections||[]).find(x=>x.driveFolderId===folder.id)||null;
+   if(!sec){const r=ensureSection(folder.name);sec=r.sec;
+    if(r.created){counts.sectionsCreated++;changed=true}}
+   if(!sec)return;
+   counts.sectionsSeen++;
+   if(sec.name!==folder.name){sec.name=folder.name;changed=true} // folder renamed in Drive
+   if(sec.driveFolderId!==folder.id){sec.driveFolderId=folder.id;changed=true}
+   const flink=folder.webViewLink||('https://drive.google.com/drive/folders/'+folder.id);
+   if(sec.driveFolderLink!==flink){sec.driveFolderLink=flink;changed=true}
+   if(sec.driveFolderPending){sec.driveFolderPending=false;changed=true}
+   const children=await listDriveChildren(folder.id);
+   for(const child of children){
+    if(child.mimeType===DRIVE_FOLDER_MIME){await scanFolder(child,depth+1);continue}
+    if(!child.id)continue;
+    counts.filesSeen++;seenFileIds.add(child.id);
+    const link=child.webViewLink||('https://drive.google.com/file/d/'+child.id+'/view');
+    const date=String(child.createdTime||child.modifiedTime||'').slice(0,10);
+    const found=findCustomByDriveId(child.id);
+    if(found){
+     const rec=found.record;let dirty=false;
+     const set=(k,v)=>{if(v!==undefined&&rec[k]!==v){rec[k]=v;dirty=true}};
+     set('name',driveRecordBaseName(child.name));set('link',link);set('driveLink',link);
+     set('driveFileId',child.id);set('fileName',child.name||'');set('mimeType',child.mimeType||'');
+     if(child.size!==undefined)set('size',+child.size||0);
+     if(date&&!rec.date)set('date',date);
+     set('driveFolderId',folder.id);set('source',rec.source||'drive-sync');
+     if(rec.driveMissing){rec.driveMissing=false;delete rec.driveMissingSince;dirty=true}
+     if(found.sec.id!==sec.id){ // moved in Drive -> move record to new section
+      found.list.splice(found.index,1);customList(sec.id).unshift(rec);
+      counts.moved++;changed=true}
+     else if(dirty){counts.updated++;changed=true}
+     else counts.skipped++;
+    }else if((db.docs||[]).some(d=>String(d.driveFileId||'')===String(child.id))){
+     counts.skipped++; // already a Document record; never duplicate by Drive id
+    }else{
+     customList(sec.id).unshift({id:uid(),name:driveRecordBaseName(child.name),
+      owner:'Family',date,expiryDate:'',amount:'',note:'Synced from Google Drive',
+      link,driveLink:link,driveFileId:child.id,driveFolderId:folder.id,
+      fileName:child.name||'',mimeType:child.mimeType||'',size:+child.size||0,
+      source:'drive-sync',importedAt:Date.now(),createdAt:Date.now()});
+     counts.added++;changed=true}
+   }
+  }
+  const top=await listDriveChildren(parent.id);
+  for(const child of top)if(child.mimeType===DRIVE_FOLDER_MIME)await scanFolder(child,0);
+  // Drive-deleted / no-longer-visible: keep app record, only mark it.
+  for(const sec of db.sections||[])for(const rec of customList(sec.id)){
+   if(!rec||!rec.driveFileId||seenFileIds.has(rec.driveFileId))continue;
+   const wasDriveSynced=rec.source==='drive-sync'||!!rec.driveFolderId;
+   if(wasDriveSynced&&!rec.driveMissing){
+    rec.driveMissing=true;rec.driveMissingSince=Date.now();counts.missing++;changed=true}}
+  driveState.lastDriveScanAt=Date.now();saveDriveState();
+  if(changed)save();else saveLocal();
+  counts.changed=changed;
+  if(!counts.foldersSeen&&!counts.filesSeen)
+   counts.note='No app-visible folders/files found in Family One. Google drive.file privacy: manually created Drive folders/files may be invisible until opened/chosen through the app/Picker.';
+  return counts;
+ })().finally(()=>{driveScanPromise=null});
+ return driveScanPromise}
+async function syncFromDrive(btn){
+ const label=btn?btn.textContent:'';
+ try{
+  if(btn){btn.disabled=true;btn.textContent='Syncing from Drive…'}
+  setDriveMsg('Scanning Family One folder in Google Drive…');
+  if(!(driveToken&&Date.now()<driveTokenExp))await ensureTokenFromTap();
+  driveState.connected=true;saveDriveState();
+  const c=await scanDriveToApp({manual:true});
+  const msg='Drive → app sync ✓ '+c.added+' new, '+c.updated+' updated, '+c.moved+
+   ' moved, '+c.sectionsCreated+' new section(s)'+(c.missing?', '+c.missing+' marked not seen in Drive (kept in app)':'')+
+   (c.note?' '+c.note:'');
+  setDriveMsg(msg);toast(c.added||c.sectionsCreated?'Synced from Drive ✓':'Drive sync done ✓');
+  render();return c;
+ }catch(e){
+  const msg=String(e&&e.message||e).includes('gis_just_loaded')
+   ?'Google sign-in is ready now. Tap Sync from Drive again.':friendlyDriveError(e);
+  setDriveMsg('Drive → app sync did not finish. '+msg);toast('Drive sync failed');return null;
+ }finally{if(btn){btn.disabled=false;btn.textContent=label}}}
+let driveAutoScanTimer=null;
+function scheduleDriveToAppScan(reason){
+ if(!driveState.connected)return;
+ const THROTTLE=6*3600e3;
+ if(reason==='open'&&Date.now()-(driveState.lastDriveScanAt||0)<THROTTLE)return;
+ clearTimeout(driveAutoScanTimer);
+ driveAutoScanTimer=setTimeout(async()=>{
+  try{
+   if(!(driveToken&&Date.now()<driveTokenExp))await ensureDriveToken(false);
+   const c=await scanDriveToApp({auto:true,reason});
+   if(c&&(c.added||c.sectionsCreated||c.moved))
+    toast('Synced from Drive ✓ '+c.added+' new record(s)');
+   if(screen==='home'||screen==='settings'||screen==='custom')render();
+  }catch(e){/* silent on auto scan; manual button shows the error */}
+ },2500)}
 async function findDriveFile(){
  const q=encodeURIComponent("name='"+DRIVE_FILE+"' and trashed=false");
  const r=await driveFetch('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id,name,modifiedTime)&spaces=drive&orderBy=modifiedTime desc');
@@ -2559,6 +2696,7 @@ async function backupAllToDrive(btn){ // Backup button: connect if needed, then 
   else if(!(driveToken&&Date.now()<driveTokenExp)){
    await requestDriveToken(true)} // user tapped: keep popup in gesture
   driveMsg='';clearDriveBusy();if(screen==='settings')render();
+  await scanDriveToApp({auto:true,reason:'connect'}).catch(()=>null);
   await createMissingSectionDriveFolders().catch(()=>0);
   return await runDriveBackup();
  }catch(e){const msg=String(e?.message||e).includes('gis_just_loaded')
@@ -2582,7 +2720,7 @@ async function restoreFromDrive(btn){
   localStorage.setItem(KEY,JSON.stringify(db)); // merge only, never deletes current data
   driveMsg='';driveState.pendingSync=false;saveDriveState();render();
   toast('Restored from Drive ✓ ('+added+' new records)');
-  createMissingSectionDriveFolders().then(n=>{if(n)toast('Created '+n+' Drive section folder(s) ✓')}).catch(()=>{});
+  scanDriveToApp({auto:true,reason:'connect'}).catch(()=>null).then(()=>createMissingSectionDriveFolders()).then(n=>{if(n)toast('Created '+n+' Drive section folder(s) ✓')}).catch(()=>{});
  }catch(e){const msg=String(e?.message||e).includes('gis_just_loaded')
    ?'Google sign-in is ready now. Tap Restore again.':friendlyDriveError(e);
   setDriveMsg('Restore did not work. '+msg+' Current data unchanged.');toast('Restore failed')}
@@ -2694,8 +2832,9 @@ function openImportDrive(){
   save();close();screen='docs';render();toast('Imported from Drive link ✓')};
 }
 window.FamilyOneDocs={shareDoc,downloadDoc,openPrintDoc,docDownloadUrl,docDriveId};
-window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,backupPreview,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId,scheduleDriveAuto,ensureFamilyDriveFolder,ensureSectionDriveFolder,createMissingSectionDriveFolders,sectionDriveFolderLink,_setStateForTest:patch=>{Object.assign(driveState,patch);saveDriveState()},_setTokenForTest:t=>{driveToken=t;driveTokenExp=Date.now()+3600e3}};
+window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,backupPreview,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId,scheduleDriveAuto,ensureFamilyDriveFolder,ensureSectionDriveFolder,createMissingSectionDriveFolders,sectionDriveFolderLink,scanDriveToApp,syncFromDrive,scheduleDriveToAppScan,listDriveChildren,findCustomByDriveId,_setStateForTest:patch=>{Object.assign(driveState,patch);saveDriveState()},_setTokenForTest:t=>{driveToken=t;driveTokenExp=Date.now()+3600e3}};
 
 saveLocal();render();appReady=true;initSyncIfNeeded();checkNotifications();armAutoLock();if(db.settings.lock)lockApp();
 if(driveState.connected&&driveState.pendingSync)scheduleDriveAuto(); // retry pending backup on open
+scheduleDriveToAppScan('open'); // throttled Drive -> app scan on open
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
