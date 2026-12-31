@@ -1,7 +1,7 @@
-# Family One v17
+# Family One v18
 
 Design A dark teal/gold. Family first. Android + iPhone.
-Live: https://seenukaniappan.github.io/Family-One/?v=17
+Live: https://seenukaniappan.github.io/Family-One/?v=18
 
 Installable PWA (offline, home-screen install). Data stays on the phone
 (localStorage) plus optional Google Drive backup of everything
@@ -35,7 +35,7 @@ duplicates skipped, EXAMPLE rows skipped, auto backup after import.
 Embedded Excel images are not extracted — use the Image / Document Link
 (Google Drive) column or upload the image in the app after import.
 
-## Family Sync (v17)
+## Family Sync (v17, sign-in fixed v18)
 Settings/Home → Family Sync (Firebase Spark free project family-one-seenu,
 Firestore asia-south1). Share the app link; each family member signs in
 with their OWN Google account and joins with the invite code/link.
@@ -54,3 +54,10 @@ others can open it (file stays in uploader's Drive).
 Console setup still needed once: publish firestore.rules
 (Firebase Console → Firestore → Rules) and add seenukaniappan.github.io
 to Authentication → Settings → Authorized domains.
+
+v18 iPhone sign-in fix: Firebase auth initialises on every load,
+getRedirectResult is always processed (v17 skipped it for first-time
+sign-in, so iPhone users looped back to "Sign in with Google"),
+browserLocalPersistence is set, iOS/Safari uses signInWithRedirect with
+a popup fallback if the redirect returns without a result, and sign-in
+errors are shown visibly with their error code.
