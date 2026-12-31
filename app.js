@@ -1,7 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=35; // v35: EV Charging Log card on Home + Vehicles link (separate EV app/data)
-const EV_APP_URL='https://evcharginglog.github.io/Ev-Charging/ev-charging-log/';
+const APP_VERSION=36; // v36: EV Charging Log card/link removed (plan dropped by user)
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
 // v31: Allow Drive folder access (drive.metadata.readonly + drive.file) so manually created Drive folders sync.
 // v29: Drive-to-app sync (Family One subfolders=sections, files=records by Drive id).
@@ -50,7 +49,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:35,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:36,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -71,7 +70,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=35;
+db.version=36;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -161,7 +160,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v35';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v36';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1034,12 +1033,11 @@ function render(){
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
   ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
-  <a class="card evcard" href="${EV_APP_URL}" target="_blank" rel="noopener" aria-label="Open EV Charging Log app"><span class="evtop"><span class="cardicon">⚡🚗</span><span class="ext">EV APP ↗</span></span><b>EV Charging Log</b><small>Nexon EV · cost &amp; savings</small><small>Tap to open EV app</small><em>Open EV app ›</em></a>
   ${(db.sections||[]).map(sec=>{const l=customList(sec.id);
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v35 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v36 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1145,7 +1143,6 @@ function render(){
   <div class="hero"><small>${esc(sec.icon||'📂')} Section</small><b>${esc(sec.name)}</b>
   <span>${list.length} record${list.length===1?'':'s'} · tap a record to edit</span></div>
   <button class="primary" data-add="custom:${esc(sec.id)}">+ Add to ${esc(sec.name)}</button>
-  ${(sec.id==='vehicles'||/^vehicles?$/i.test(sec.name))?`<a class="ghost importbtn evlink" href="${EV_APP_URL}" target="_blank" rel="noopener">⚡🚗 Open EV Charging Log app ↗</a><p class="hint">EV Charging Log is a separate app with its own data. Use Safari Back / switch app to return to Family One.</p>`:''}
   ${sec.driveFolderId?`<a class="ghost importbtn" href="${esc(sectionDriveFolderLink(sec))}" target="_blank" rel="noopener">📁 Open Drive folder — Family One / ${esc(sec.name)}</a>`
    :driveState.connected?`<button type="button" class="ghost importbtn" data-create-drive-folder="${esc(sec.id)}">📁 Create Drive folder — Family One / ${esc(sec.name)}</button>`
    :`<button type="button" class="ghost importbtn" data-connect-drive-folder="${esc(sec.id)}">☁️ Connect Drive to create folder — Family One / ${esc(sec.name)}</button><p class="hint">Drive folder pending. It will be created automatically when you connect Google Drive.</p>`}
@@ -1217,7 +1214,7 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v35</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v36</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
@@ -1226,7 +1223,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v35</p></div>`}
+ <p class="footer">Family One v36</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -2372,7 +2369,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:35,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:36,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2404,7 +2401,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=35;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=36;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
