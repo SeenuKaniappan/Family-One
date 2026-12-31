@@ -116,3 +116,14 @@ body.sheetopen{overflow:hidden}
 .quickbtn{background:#14473f;border:1px solid #1d5a50;border-radius:16px;padding:18px 10px;color:#eafff8;font-size:15.5px;font-weight:700;min-height:96px;display:flex;flex-direction:column;align-items:center;gap:7px}
 .quickbtn span{font-size:30px}
 .herosub{display:block;color:#9fd8c9;margin-top:6px;font-size:14px}
+
+/* v13 */
+.alertstrip{width:100%;display:flex;flex-direction:column;gap:3px;background:#3a2a08;border:1.5px solid #f2c14e;border-radius:16px;padding:12px 14px;color:#fff3d6;text-align:left;margin-bottom:12px;font-size:15px;min-height:52px}
+.alertstrip small{color:#f2d492;line-height:1.45}
+.privacywarn{background:#3a2a08;border:1px solid #f2c14e;color:#ffe9b0;border-radius:12px;padding:10px 12px;font-size:13.5px}
+.wrapchips{flex-wrap:wrap}.wrapchips .chip{flex:1 1 22%}
+.billrow{flex-direction:column;align-items:stretch}.billrow .rowactions{flex-wrap:wrap}.billrow .smallbtn{flex:1}
+.undobtn{background:#06231f;color:#f2c14e;border:0;border-radius:8px;padding:6px 12px;font-weight:800;margin-left:8px;min-height:36px}
+#lockOverlay{position:fixed;inset:0;background:#06231f;z-index:100;display:grid;place-items:center;padding:20px}
+.lockbox{width:min(420px,100%);background:#0b2e2a;border:1px solid #1d5a50;border-radius:24px;padding:26px 22px;text-align:center}
+.lockicon{font-size:44px}.lockbox input{text-align:center;font-size:24px;letter-spacing:8px}
