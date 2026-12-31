@@ -1,6 +1,7 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school'];
+// v11: Documents Print / Share / Download actions.
 // v10: Add document predefined Indian document-type dropdown (fills name, editable).
 const DOC_TYPES=['Aadhaar','PAN','Driving Licence','Passport','Voter ID','Ration Card',
 'Birth Certificate','Marriage Certificate','RC Book','Vehicle Insurance','PUC',
@@ -16,7 +17,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1']};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:10,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:11,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -29,7 +30,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=10;
+db.version=11;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -40,6 +41,50 @@ const safeLink=s=>{s=String(s||'').trim();if(!s)return'';if(!/^https?:\/\//i.tes
 const docLink=d=>safeLink(d.driveLink||d.link||'');
 const docSub=d=>[(d.docType&&d.docType!==d.name)?d.docType:'',d.fileName,d.size?fmtSize(d.size):'',d.note||'',
  d.driveFileId?'In Google Drive ✓':(d.link?'Link saved':'')].filter(Boolean).join(' · ');
+
+const docDriveId=d=>{if(d.driveFileId)return String(d.driveFileId);
+ const m=String(d.driveLink||d.link||'').match(/\/file\/d\/([\w-]+)/)||String(d.driveLink||d.link||'').match(/[?&]id=([\w-]+)/);
+ return m?m[1]:''};
+const docDownloadUrl=d=>{const id=docDriveId(d);
+ return id?'https://drive.google.com/uc?export=download&id='+encodeURIComponent(id):docLink(d)};
+const docIsImage=d=>/^image\//.test(d.mimeType||'')||/\.(jpe?g|png|gif|webp|heic)$/i.test(d.fileName||d.name||'');
+const docIsPdf=d=>d.mimeType==='application/pdf'||/\.pdf$/i.test(d.fileName||d.name||'');
+async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch{
+ const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
+ document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch{}
+ ta.remove();return ok}}
+async function shareDoc(d){const url=docLink(d),title=d.name||'Document';
+ const text=[d.docType&&d.docType!==d.name?d.docType:'',d.note||''].filter(Boolean).join(' · ')||title;
+ if(navigator.share){try{await navigator.share(url?{title,text,url}:{title,text});toast('Shared ✓');return}
+  catch(e){if(e&&e.name==='AbortError'){toast('Share cancelled');return}}}
+ if(url&&await copyText(url)){toast('Link copied — paste to share ✓');return}
+ if(await copyText(title+(url?'\n'+url:''))){toast('Copied — paste to share ✓');return}
+ toast(url?'Copy this link: '+url:'No link saved for this document')}
+function downloadDoc(d){const url=docDownloadUrl(d);
+ if(!url){toast('No file link saved — add a Drive link first');return}
+ const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';
+ if(!docDriveId(d))a.download=d.fileName||d.name||'document';
+ document.body.appendChild(a);a.click();a.remove();
+ toast(docDriveId(d)?'Downloading from Google Drive…':'Opening download…')}
+function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriveId(d),url=docLink(d);
+ let preview='';
+ if(id&&(docIsImage(d)||(!docIsPdf(d)&&!d.mimeType)))
+  preview=`<img class="printimg" alt="${esc(d.name)}" src="https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1600" onerror="this.outerHTML='<p class=&quot;hint&quot;>Preview could not load (Google sign-in may be needed). Tap Open original, then print from Drive.</p>'">`;
+ else if(id)preview=`<iframe class="printframe" title="${esc(d.name)}" src="https://drive.google.com/file/d/${encodeURIComponent(id)}/preview"></iframe>`;
+ else if(url&&docIsImage(d))preview=`<img class="printimg" alt="${esc(d.name)}" src="${esc(url)}" onerror="this.outerHTML='<p class=&quot;hint&quot;>Preview could not load. Tap Open original, then print from there.</p>'">`;
+ else if(url)preview=`<iframe class="printframe" title="${esc(d.name)}" src="${esc(url)}"></iframe>`;
+ else preview=`<p>${esc(d.note||'No file link saved for this document.')}</p>`;
+ sheet.innerHTML=`<div class="panel printpanel"><h2 class="noprint">🖨️ Print — ${esc(d.name)}</h2>
+ <div class="printarea"><h2 class="printonly">${esc(d.name)}</h2>${preview}
+ ${d.note?`<p>${esc(d.note)}</p>`:''}</div>
+ <p class="hint noprint">Tap Print below. On iPhone choose your printer / Save to Files in the print screen. If preview is blank, tap Open original and print from Drive.</p>
+ <div class="sheetfoot noprint"><button type="button" class="primary" id="printNow">🖨️ Print</button>
+ ${url?`<a class="ghost printopen" href="${esc(url)}" target="_blank" rel="noopener">Open original</a>`:''}
+ <button type="button" class="ghost" id="printClose">Close</button></div></div>`;
+ sheet.hidden=false;document.body.classList.add('sheetopen');
+ const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
+ document.getElementById('printClose').onclick=close;
+ document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
 let screen='home';
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings']];
 const totals=()=>{let i=0,e=0;db.money.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
@@ -73,7 +118,7 @@ function render(){
  if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>
  <button type="button" class="ghost importbtn" id="importDrive">⬇️ Import from Google Drive</button>
  <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>`+
-  rows(db.docs,d=>`<div class="row docrow"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn danger" data-del-doc="${d.id}">Delete</button></span></div>`,'No documents yet — tap Add above')}
+  rows(db.docs,d=>`<div class="row docrow"><span class="docname">${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${d.id}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${d.id}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${d.id}">⬇ Download</button><button type="button" class="docbtn danger" data-del-doc="${d.id}">Delete</button></span></div>`,'No documents yet — tap Add above')}
  if(screen==='reminders'){h=`<button class="primary" data-add="reminders">+ Add reminder</button>`+
   rows(db.reminders,r=>`<button class="row ${r.done?'done':''}" data-toggle="${r.id}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(r.when)}</small></span><em>${r.done?'Done':'Tap done'}</em></button>`,'No reminders yet — tap Add above')}
  if(screen==='medical'){h=`<button class="primary" data-add="medical">+ Add medical note</button>`+
@@ -121,6 +166,9 @@ save();render();prepareDrive();toast('Deleted')}});
  document.querySelectorAll('[data-del-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.delDoc);
   if(confirm('Delete this document record?'+(d&&d.driveFileId?' The file stays in your Google Drive.':''))){
    db.docs=db.docs.filter(x=>x.id!==b.dataset.delDoc);save();render();toast('Document deleted')}});
+ document.querySelectorAll('[data-print-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.printDoc);if(d)openPrintDoc(d)});
+ document.querySelectorAll('[data-share-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.shareDoc);if(d)shareDoc(d)});
+ document.querySelectorAll('[data-download-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.downloadDoc);if(d)downloadDoc(d)});
  const imp=document.getElementById('importDrive');if(imp)imp.onclick=()=>openImportDrive();
  const saveSettings=document.getElementById('saveSettings');
  if(saveSettings)saveSettings.onclick=()=>{db.settings.familyName=document.getElementById('familyName').value.trim();
@@ -265,7 +313,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:10,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:11,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
@@ -276,7 +324,7 @@ function mergeBackup(raw){
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
  if(incoming.settings&&String(incoming.settings.familyName||'').trim())
   db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=10;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=11;
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
 let gisPromise=null;
@@ -552,6 +600,7 @@ function openImportDrive(){
    driveFileId:id||'',source:'drive-import',importedAt:Date.now(),createdAt:Date.now()});
   save();close();screen='docs';render();toast('Imported from Drive link ✓')};
 }
+window.FamilyOneDocs={shareDoc,downloadDoc,openPrintDoc,docDownloadUrl,docDriveId};
 window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId};
 
 save();render();
