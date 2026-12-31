@@ -42,3 +42,5 @@ input,select,textarea{width:100%;padding:13px;border-radius:12px;border:1px soli
 .billtext{flex:1;display:flex;flex-direction:column;gap:3px}.billscard em{margin-top:0}
 .settingsbox{background:#123f39;border:1px solid #1d5a50;border-radius:18px;padding:16px;margin-bottom:12px}
 .settingsbox h3{margin-top:0}.settingsbox p{color:#9fd8c9;font-size:14px}
+
+.toggle{display:flex;gap:10px;align-items:center;color:#eafff8}.toggle input{width:24px;height:24px}details{margin-top:12px;color:#9fd8c9}summary{cursor:pointer;font-weight:700}

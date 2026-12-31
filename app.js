@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const seed={version:3,settings:{familyName:'Seenu family'},
+const seed={version:4,settings:{familyName:'Seenu family'},
 money:[
 {id:'m1',type:'income',name:'TATA credit',amount:69992,date:'2026-12-31'},
 {id:'m2',type:'income',name:'Olympia Opaline rent',amount:17600,date:'2026-12-31'},
@@ -26,7 +26,8 @@ let db;try{db=JSON.parse(localStorage.getItem(KEY))||clone(seed)}catch{db=clone(
 for(const k of Object.keys(seed)) if(!Array.isArray(db[k])&&k!=='version'&&k!=='settings')db[k]=clone(seed[k]);
 if(!db.settings||typeof db.settings!=='object')db.settings=clone(seed.settings);
 if(!String(db.settings.familyName||'').trim())db.settings.familyName='Seenu family';
-const save=()=>localStorage.setItem(KEY,JSON.stringify(db));
+db.version=4;
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -75,7 +76,22 @@ function render(){
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="Seenu family">
  <button class="primary" id="saveSettings">Save settings</button>
  <p>Saved on this phone and included in backup.</p></div>
- <button class="ghost" id="settingsBackup">Backup / Restore</button>`}
+ <div class="settingsbox"><h3>☁️ Google Drive backup</h3>
+ <p>Backs up <b>everything</b> — money, family, documents, reminders, medical, school and settings — to <b>Family-One-Backup.json</b> in your own Drive. The app can access only files it creates (drive.file).</p>
+ <p id="driveStatus">${esc(driveStatusText())}</p>
+ <p id="driveLast">${driveState.lastSyncedAt?'Last backup: '+esc(new Date(driveState.lastSyncedAt).toLocaleString('en-IN')):'Last backup: Not backed up yet'}</p>
+ <label class="toggle"><input type="checkbox" id="driveAuto" ${driveState.autoBackupEnabled!==false?'checked':''}> Auto backup after every change</label>
+ ${driveState.connected?`<button class="primary" id="driveBackupNow">☁️ Backup now — everything</button>
+ <button class="ghost" id="driveRestore">⬆️ Restore from Google Drive</button>
+ <button class="ghost" id="driveDisconnect">Disconnect Drive</button>`
+ :`<button class="primary" id="driveConnect">Connect Google Drive &amp; backup everything</button>
+ <button class="ghost" id="driveRestore">⬆️ Restore from Google Drive</button>`}
+ <details><summary>Advanced</summary>
+ <label>Custom Google OAuth Client ID (optional)</label>
+ <input id="driveClientId" value="${esc(driveState.clientId||'')}" placeholder="Leave blank for built-in">
+ <button class="ghost" id="driveClientSave">Save Client ID</button>
+ <p>If Google shows an origin error, add this site origin to the OAuth client's Authorized JavaScript origins in Google Cloud Console.</p></details></div>
+ <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>`}
  app.innerHTML=h;
  document.getElementById('nav').innerHTML=
   `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
@@ -86,11 +102,21 @@ function render(){
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{screen=b.dataset.go;render();scrollTo(0,0)});
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openAdd(b.dataset.add));
  document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>{const r=db.reminders.find(x=>x.id===b.dataset.toggle);r.done=!r.done;save();render()});
- document.querySelectorAll('[data-del-money]').forEach(b=>b.onclick=()=>{if(confirm('Delete this entry?')){db.money=db.money.filter(x=>x.id!==b.dataset.delMoney);save();render();toast('Deleted')}});
+ document.querySelectorAll('[data-del-money]').forEach(b=>b.onclick=()=>{if(confirm('Delete this entry?')){db.money=db.money.filter(x=>x.id!==b.dataset.delMoney);
+
+save();render();toast('Deleted')}});
  const saveSettings=document.getElementById('saveSettings');
- if(saveSettings)saveSettings.onclick=()=>{const v=document.getElementById('familyName').value.trim();if(!v)return toast('Enter family name');db.settings.familyName=v;save();render();toast('Settings saved ✓')};
+ if(saveSettings)saveSettings.onclick=()=>{const v=document.getElementById('familyName').value.trim();if(!v)return toast('Enter family name');db.settings.familyName=v;
+
+save();render();toast('Settings saved ✓')};
  const settingsBackup=document.getElementById('settingsBackup');
- if(settingsBackup)settingsBackup.onclick=()=>document.getElementById('backupBtn').click();
+ if(settingsBackup)settingsBackup.onclick=openFileBackup;
+ const dc=document.getElementById('driveConnect');if(dc)dc.onclick=()=>backupAllToDrive();
+ const dbn=document.getElementById('driveBackupNow');if(dbn)dbn.onclick=()=>backupAllToDrive();
+ const dr=document.getElementById('driveRestore');if(dr)dr.onclick=()=>restoreFromDrive();
+ const dd=document.getElementById('driveDisconnect');if(dd)dd.onclick=()=>disconnectDrive();
+ const da=document.getElementById('driveAuto');if(da)da.onchange=()=>{driveState.autoBackupEnabled=da.checked;saveDriveState();toast('Auto backup '+(da.checked?'ON':'OFF'));if(da.checked)scheduleDriveAuto();render()};
+ const dcs=document.getElementById('driveClientSave');if(dcs)dcs.onclick=()=>{driveState.clientId=document.getElementById('driveClientId').value.trim();driveTokenClient=null;saveDriveState();toast('Client ID saved')};
 }
 function openAdd(kind){
  const sheet=document.getElementById('sheet');let type='expense';
@@ -117,7 +143,7 @@ function openAdd(kind){
   save();close();render();toast('Saved ✓')};
 }
 document.getElementById('settingsBtn').onclick=()=>{screen='settings';render();scrollTo(0,0)};
-document.getElementById('backupBtn').onclick=()=>{
+function openFileBackup(){
  const sheet=document.getElementById('sheet');
  sheet.innerHTML=`<div class="panel"><h2>Backup</h2>
  <button class="primary" id="exp">Export backup JSON</button>
@@ -125,13 +151,147 @@ document.getElementById('backupBtn').onclick=()=>{
  <button class="ghost" id="cls">Close</button><p style="color:#9fd8c9">Data saved on this phone. Export regularly to Drive.</p></div>`;
  sheet.hidden=false;document.getElementById('cls').onclick=()=>sheet.hidden=true;
  document.getElementById('exp').onclick=()=>{const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(backupObject(),null,2)],{type:'application/json'}));
   a.download='family-one-backup.json';a.click();toast('Backup downloaded')};
- document.getElementById('imp').onchange=async e=>{try{const incoming=JSON.parse(await e.target.files[0].text());
-  for(const k of['money','people','docs','reminders','medical','school'])if(Array.isArray(incoming[k])){
-   const ids=new Set(db[k].map(x=>x.id));incoming[k].forEach(x=>{if(!ids.has(x.id))db[k].push(x)})}
-  if(incoming.settings&&String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim();
+ document.getElementById('imp').onchange=async e=>{try{mergeBackup(JSON.parse(await e.target.files[0].text()));
   save();sheet.hidden=true;render();toast('Backup imported ✓')}catch{toast('Import failed')}};
-};
+}
+document.getElementById('backupBtn').onclick=()=>backupAllToDrive();
+
+// ---- Google Drive backup of EVERYTHING (GIS token client, drive.file) ----
+// Same safe pattern as EV Charging Log: no secret in app, token in memory
+// only, app can access only files it creates. File: Family-One-Backup.json
+const DRIVE_KEY='familyOneDriveV1',DRIVE_FILE='Family-One-Backup.json';
+const DRIVE_SCOPE='https://www.googleapis.com/auth/drive.file';
+const DEFAULT_DRIVE_CLIENT_ID='328388463158-veackjlp5017sm5n6kvk54v6pb4lshpm.apps.googleusercontent.com';
+let driveState={};try{driveState=JSON.parse(localStorage.getItem(DRIVE_KEY))||{}}catch{driveState={}}
+driveState={clientId:String(driveState.clientId||''),connected:driveState.connected===true,
+ fileId:String(driveState.fileId||''),lastSyncedAt:+driveState.lastSyncedAt||0,
+ pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false};
+let driveToken='',driveTokenExp=0,driveTokenClient=null,driveTokenClientFor='',driveTimer=null,driveBusy=false,driveQueued=false,driveMsg='';
+const saveDriveState=()=>localStorage.setItem(DRIVE_KEY,JSON.stringify(driveState));
+const driveClientId=()=>driveState.clientId.trim()||DEFAULT_DRIVE_CLIENT_ID;
+function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to Google Drive…':
+ driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
+ :'Not connected. Tap Backup and choose your Google account.')}
+function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
+function backupObject(){return{app:'Family One',version:4,exportedAt:new Date().toISOString(),data:clone(db)}}
+function mergeBackup(raw){
+ const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
+ if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
+ let added=0;
+ for(const k of['money','people','docs','reminders','medical','school'])if(Array.isArray(incoming[k])){
+  if(!Array.isArray(db[k]))db[k]=[];
+  const ids=new Set(db[k].map(x=>x&&x.id));
+  incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!ids.has(x.id)){db[k].push(x);added++}})}
+ if(incoming.settings&&String(incoming.settings.familyName||'').trim())
+  db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
+ for(const k of Object.keys(incoming))if(!(k in db))db[k]=incoming[k];
+ return added}
+const recordCount=()=>['money','people','docs','reminders','medical','school'].reduce((a,k)=>a+(db[k]?.length||0),0);
+function loadGis(){return new Promise((res,rej)=>{
+ if(window.google?.accounts?.oauth2)return res();
+ const ex=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+ const sc=ex||document.createElement('script'),t=setTimeout(()=>rej(new Error('gis_timeout')),15000);
+ sc.addEventListener('load',()=>{clearTimeout(t);res()});
+ sc.addEventListener('error',()=>{clearTimeout(t);rej(new Error('gis_load_failed'))});
+ if(!ex){sc.src='https://accounts.google.com/gsi/client';sc.async=true;document.head.appendChild(sc)}})}
+function requestDriveToken(interactive){return loadGis().then(()=>new Promise((res,rej)=>{
+ if(!window.google?.accounts?.oauth2)return rej(new Error('gis_unavailable'));
+ const cid=driveClientId();
+ if(!driveTokenClient||driveTokenClientFor!==cid){
+  driveTokenClient=google.accounts.oauth2.initTokenClient({client_id:cid,scope:DRIVE_SCOPE,callback:()=>{},error_callback:()=>{}});
+  driveTokenClientFor=cid}
+ driveTokenClient.callback=r=>{if(r?.access_token){driveToken=r.access_token;
+   driveTokenExp=Date.now()+(((+r.expires_in)||3600)-60)*1000;res(driveToken)}
+  else rej(new Error(r?.error||'token_failed'))};
+ driveTokenClient.error_callback=e=>rej(new Error(e?.type||e?.message||'token_error'));
+ driveTokenClient.requestAccessToken({prompt:interactive?'':'none'})}))}
+async function ensureDriveToken(interactive){
+ if(driveToken&&Date.now()<driveTokenExp)return driveToken;
+ driveToken='';return requestDriveToken(interactive)}
+async function driveFetch(url,opts={}){
+ const token=await ensureDriveToken(false);
+ const r=await fetch(url,{...opts,headers:{...(opts.headers||{}),Authorization:'Bearer '+token}});
+ if(r.status===401){driveToken='';driveTokenExp=0}return r}
+async function findDriveFile(){
+ const q=encodeURIComponent("name='"+DRIVE_FILE+"' and trashed=false");
+ const r=await driveFetch('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id,name,modifiedTime)&spaces=drive&orderBy=modifiedTime desc');
+ if(!r.ok)throw new Error('drive_list_'+r.status);
+ const d=await r.json();return d.files?.[0]||null}
+async function uploadDriveBackup(){
+ const content=JSON.stringify(backupObject(),null,2);
+ let fileId=driveState.fileId;
+ if(!fileId)fileId=(await findDriveFile())?.id||'';
+ if(fileId){
+  const r=await driveFetch('https://www.googleapis.com/upload/drive/v3/files/'+encodeURIComponent(fileId)+'?uploadType=media',
+   {method:'PATCH',headers:{'Content-Type':'application/json; charset=utf-8'},body:content});
+  if(r.ok){driveState.fileId=fileId;return}
+  if(r.status!==404)throw new Error('drive_update_'+r.status);
+  driveState.fileId=''}
+ const b='familyone'+Date.now();
+ const body='--'+b+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+
+  JSON.stringify({name:DRIVE_FILE,mimeType:'application/json'})+'\r\n--'+b+
+  '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+content+'\r\n--'+b+'--';
+ const r=await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',
+  {method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body});
+ if(!r.ok)throw new Error('drive_create_'+r.status);
+ driveState.fileId=(await r.json()).id||''}
+async function downloadDriveBackup(){
+ let fileId=driveState.fileId;
+ if(!fileId)fileId=(await findDriveFile())?.id||'';
+ if(!fileId)return null;
+ const r=await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(fileId)+'?alt=media');
+ if(r.status===404)return null;
+ if(!r.ok)throw new Error('drive_download_'+r.status);
+ driveState.fileId=fileId;return await r.text()}
+async function runDriveBackup(){
+ if(!driveState.connected)return false;
+ if(driveBusy){driveQueued=true;return false}
+ if(navigator.onLine===false){driveState.pendingSync=true;saveDriveState();setDriveMsg('Offline — backup pending, will retry.');return false}
+ driveBusy=true;setDriveMsg('');
+ try{
+  if(recordCount()===0){ // empty-phone guard: never overwrite a full Drive backup
+   const txt=await downloadDriveBackup().catch(()=>null);
+   if(txt){setDriveMsg('This phone is empty but Drive has a backup. Tap Restore — nothing overwritten.');return false}}
+  await uploadDriveBackup();
+  driveState.pendingSync=false;driveState.lastSyncedAt=Date.now();saveDriveState();
+  setDriveMsg('');toast('Everything backed up to Google Drive ✓');return true;
+ }catch(e){driveState.pendingSync=true;saveDriveState();
+  setDriveMsg('Backup pending ('+(e.message||e)+'). Tap Backup again to reconnect.');return false}
+ finally{driveBusy=false;if(screen==='settings')render();
+  if(driveQueued){driveQueued=false;scheduleDriveAuto()}}}
+function scheduleDriveAuto(){
+ if(!driveState.connected||driveState.autoBackupEnabled===false)return;
+ driveState.pendingSync=true;saveDriveState();
+ clearTimeout(driveTimer);driveTimer=setTimeout(()=>runDriveBackup(),2000)}
+async function backupAllToDrive(){ // Backup button: connect if needed, then backup ALL
+ try{
+  if(!driveState.connected){setDriveMsg('Opening Google sign-in…');toast('Choose Google account for Drive backup');
+   await requestDriveToken(true);driveState.connected=true;driveState.pendingSync=true;saveDriveState()}
+  else await ensureDriveToken(false).catch(()=>requestDriveToken(true));
+  driveMsg='';if(screen==='settings')render();
+  return await runDriveBackup();
+ }catch(e){setDriveMsg('Google sign-in did not complete ('+(e.message||e)+'). If origin error, add '+location.origin+' to OAuth Authorized JavaScript origins.');
+  toast('Drive sign-in not completed');return false}}
+async function restoreFromDrive(){
+ try{
+  if(!driveState.connected){await requestDriveToken(true);driveState.connected=true;saveDriveState()}
+  else await ensureDriveToken(false).catch(()=>requestDriveToken(true));
+  setDriveMsg('Checking your Google Drive backup…');
+  const txt=await downloadDriveBackup();
+  if(!txt){setDriveMsg('No Family One backup found in this Drive account. Tap Backup first.');return}
+  const added=mergeBackup(JSON.parse(txt));
+  localStorage.setItem(KEY,JSON.stringify(db)); // merge only, never deletes current data
+  driveMsg='';render();toast('Restored from Drive ✓ ('+added+' new records)');
+  scheduleDriveAuto();
+ }catch(e){setDriveMsg('Restore did not work ('+(e.message||e)+'). Current data unchanged.');toast('Restore failed')}}
+function disconnectDrive(){
+ const t=driveToken;driveToken='';driveTokenExp=0;
+ driveState.connected=false;driveState.fileId='';driveState.pendingSync=false;driveState.lastSyncedAt=0;driveMsg='';
+ saveDriveState();render();toast('Drive disconnected');
+ try{if(t&&window.google?.accounts?.oauth2?.revoke)google.accounts.oauth2.revoke(t,()=>{})}catch{}}
+window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,getState:()=>driveState};
+
 save();render();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
