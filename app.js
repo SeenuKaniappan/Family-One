@@ -371,6 +371,14 @@ function render(){
  <p>Remember your PIN. If you forget it, your data and Google Drive backup are still safe, but this phone copy stays locked — restore the backup on another phone/browser. PIN is stored only as a salted hash, never as plain text.</p></div>
  <div class="settingsbox"><h3>🗑️ Trash</h3><p>${db.trash.length} deleted item${db.trash.length===1?'':'s'} kept for 30 days. Restore anything deleted by mistake.</p>
  <button type="button" class="ghost" data-go="trash">Open Trash</button></div>
+ <div class="settingsbox"><h3>📊 Master Excel import</h3>
+ <p>Download the master Excel sheet, fill all details, upload it here, check preview, then tap Execute Import. Import merges only — existing data is never deleted, duplicates are skipped, and auto backup runs after import.</p>
+ <p class="hint">Images: embedded Excel images are not extracted. Paste a Google Drive image/document link in the Image / Document Link column, or upload the image in the app after import.</p>
+ <button type="button" class="primary" id="masterTemplate">⬇ Download Master Excel Template</button>
+ <label>Upload filled Excel / CSV</label>
+ <input id="masterFile" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv">
+ <p id="masterStatus" role="status" aria-live="polite" class="hint">No file chosen yet. Excel and CSV both work in the app.</p>
+ <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
  <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
@@ -460,6 +468,9 @@ function render(){
 save();render();toast('Settings saved ✓')};
  const settingsBackup=document.getElementById('settingsBackup');
  if(settingsBackup)settingsBackup.onclick=openFileBackup;
+ const mt=document.getElementById('masterTemplate');if(mt)mt.onclick=downloadMasterTemplate;
+ const mf=document.getElementById('masterFile');if(mf)mf.onchange=()=>{if(mf.files[0])handleMasterFile(mf.files[0])};
+ const me=document.getElementById('masterExecute');if(me)me.onclick=executeMasterImport;
  const ls=document.getElementById('lockSave');if(ls)ls.onclick=()=>setPinLock();
  const ln=document.getElementById('lockNow');if(ln)ln.onclick=()=>lockApp();
  const lo=document.getElementById('lockOff');if(lo)lo.onclick=async()=>{const pin=prompt('Enter current PIN to turn off lock');if(pin===null)return;
@@ -859,6 +870,284 @@ document.getElementById('sheet').addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){
  const sh=document.getElementById('sheet');sh.hidden=true;document.body.classList.remove('sheetopen')}});
 document.getElementById('settingsBtn').onclick=()=>{screen='settings';render();scrollTo(0,0)};
+
+// ---- Master Excel import (merge only, never deletes) ----
+let masterImport=null;
+const MASTER_TEMPLATE_B64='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';
+function downloadMasterTemplate(){
+ try{const bin=atob(MASTER_TEMPLATE_B64),bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  a.download='Family-One-Master-Template.xlsx';document.body.appendChild(a);a.click();a.remove();
+  toast('Master Excel template downloaded ✓')}catch{toast('Template download failed')}}
+let xlsxPromise=null;
+function loadXlsx(){
+ if(window.XLSX)return Promise.resolve(window.XLSX);
+ if(xlsxPromise)return xlsxPromise;
+ xlsxPromise=new Promise((res,rej)=>{
+  const sc=document.createElement('script');
+  sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+  const t=setTimeout(()=>{xlsxPromise=null;rej(new Error('xlsx_timeout'))},20000);
+  sc.onload=()=>{clearTimeout(t);res(window.XLSX)};
+  sc.onerror=()=>{clearTimeout(t);xlsxPromise=null;rej(new Error('xlsx_load_failed'))};
+  document.head.appendChild(sc)});
+ return xlsxPromise}
+const xlNorm=v=>String(v??'').toLowerCase().replace(/[^a-z0-9]+/g,'');
+const xlStr=v=>v===null||v===undefined?'':String(v).trim();
+const xlYes=v=>/^(yes|y|true|1|done|paid)$/i.test(xlStr(v));
+function xlDate(v){
+ if(v===null||v===undefined||v==='')return'';
+ if(v instanceof Date&&!isNaN(v))return v.getFullYear()+'-'+String(v.getMonth()+1).padStart(2,'0')+'-'+String(v.getDate()).padStart(2,'0');
+ if(typeof v==='number'&&v>20000&&v<80000){const d=new Date(Math.round((v-25569)*864e5));
+  return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0')}
+ const s=xlStr(v);let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+ if(m)return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+ m=s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+ if(m)return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+ return null}
+const xlAmount=v=>{const n=parseFloat(String(v??'').replace(/[₹,\s]/g,''));return isNaN(n)?null:n};
+function xlRowsToObjects(rows){
+ if(!rows.length)return[];
+ const head=rows[0].map(xlNorm);
+ return rows.slice(1).map((r,i)=>{const o={__row:i+2};head.forEach((h,j)=>{if(h)o[h]=r[j]});return o})}
+function parseCsv(text){
+ const rows=[];let row=[],cell='',q=false;
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(q){if(c==='"'){if(text[i+1]==='"'){cell+='"';i++}else q=false}else cell+=c}
+  else if(c==='"')q=true;
+  else if(c===','){row.push(cell);cell=''}
+  else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);rows.push(row);row=[];cell=''}
+  else cell+=c}
+ if(cell||row.length){row.push(cell);rows.push(row)}
+ return rows}
+const MASTER_SHEETS={family:'people',people:'people',documents:'docs',docs:'docs',medical:'medical',
+ school:'school',homework:'homework',money:'money',bills:'bills',reminders:'reminders'};
+function masterSignature(kind,x){
+ const n=v=>normName(v);
+ switch(kind){
+  case'people':return n(x.name);
+  case'docs':return n(x.name)+'|'+n(x.owner)+'|'+n(x.docType);
+  case'medical':return n(x.member)+'|'+n(x.title||x.name)+'|'+(x.date||'');
+  case'school':return n(x.child)+'|'+n(x.title||x.name)+'|'+n(x.school);
+  case'homework':return n(x.child)+'|'+n(x.task||x.name)+'|'+(x.dueDate||x.date||'');
+  case'money':return x.type+'|'+n(x.name)+'|'+x.amount+'|'+(x.date||'');
+  case'bills':return n(x.name)+'|'+x.amount+'|'+x.dueDay;
+  case'reminders':return n(x.name)+'|'+(x.date||'')+'|'+(x.time||'');
+  default:return n(x.name)}}
+function buildMasterImport(sheets){
+ const errors=[],warnings=[],records={people:[],docs:[],medical:[],school:[],homework:[],money:[],bills:[],reminders:[]};
+ const get=(o,...keys)=>{for(const k of keys){const v=o[xlNorm(k)];if(v!==undefined&&xlStr(v)!=='')return v}return''};
+ const dateField=(o,sheet,...keys)=>{const raw=get(o,...keys);if(raw==='')return'';
+  const d=xlDate(raw);if(d===null){errors.push(sheet+' row '+o.__row+': invalid date "'+xlStr(raw)+'" (use DD-MM-YYYY)');return null}return d};
+ const isExample=o=>Object.values(o).some(v=>/^example\b/i.test(xlStr(v)));
+ const rowsFor=kind=>{const out=[];for(const [name,rows] of Object.entries(sheets))
+   if(MASTER_SHEETS[xlNorm(name)]===kind)out.push(...xlRowsToObjects(rows));return out};
+ // Family first, so school child validation can use imported relations too.
+ for(const o of rowsFor('people')){
+  if(isExample(o))continue;
+  const name=xlStr(get(o,'Name'));if(!name){if(Object.values(o).some(v=>xlStr(v)))errors.push('Family row '+o.__row+': Name is required');continue}
+  const dob=dateField(o,'Family','Date of Birth','DOB');if(dob===null)continue;
+  records.people.push({id:uid(),name,relation:xlStr(get(o,'Relation')),dob,
+   phone:xlStr(get(o,'Phone')),bloodGroup:xlStr(get(o,'Blood Group')),
+   emergency:xlStr(get(o,'Emergency Contact')),note:xlStr(get(o,'Note'))})}
+ const allPeople=[...db.people,...records.people];
+ const childOk=(child,sheet,o)=>{
+  const person=allPeople.find(p=>personMatches(p,child));
+  if(person&&isChildPerson(person))return true;
+  if(!person&&isKnownChildName(child))return true;
+  if(person){warnings.push(sheet+' row '+o.__row+': School/Homework is only for son/daughter — "'+child+'" skipped');return false}
+  warnings.push(sheet+' row '+o.__row+': "'+child+'" is not in Family list — imported as custom child');return true};
+ for(const o of rowsFor('docs')){
+  if(isExample(o))continue;
+  const name=xlStr(get(o,'Document Name','Name'));if(!name){if(Object.values(o).some(v=>xlStr(v)))errors.push('Documents row '+o.__row+': Document Name is required');continue}
+  const expiryDate=dateField(o,'Documents','Expiry Date');if(expiryDate===null)continue;
+  const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Drive Link','Attachment Link','Link')));
+  records.docs.push({id:uid(),name,docType:xlStr(get(o,'Document Type','Type'))||'Other',
+   owner:xlStr(get(o,'Owner'))||'Family',expiryDate,link,driveLink:link,driveFileId:parseDriveId(link)||'',
+   note:xlStr(get(o,'Note')),source:'excel-import',createdAt:Date.now()})}
+ for(const o of rowsFor('medical')){
+  if(isExample(o))continue;
+  const member=xlStr(get(o,'Family Member','Member')),title=xlStr(get(o,'Title / Reason','Title','Reason','Name'));
+  if(!member||!title){if(Object.values(o).some(v=>xlStr(v)))errors.push('Medical row '+o.__row+': Family Member and Title / Reason are required');continue}
+  const date=dateField(o,'Medical','Date'),nextVisit=dateField(o,'Medical','Next Visit Date');
+  if(date===null||nextVisit===null)continue;
+  const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Attachment Link','Link')));
+  records.medical.push({id:uid(),name:title,title,member,date,doctor:xlStr(get(o,'Doctor / Hospital','Doctor')),
+   medicine:xlStr(get(o,'Medicine & Duration','Medicine')),nextVisit,allergy:xlStr(get(o,'Allergy')),
+   link,driveLink:link,driveFileId:parseDriveId(link)||'',note:xlStr(get(o,'Note')),createdAt:Date.now()})}
+ for(const o of rowsFor('school')){
+  if(isExample(o))continue;
+  const child=xlStr(get(o,'Child')),title=xlStr(get(o,'Title','Name'));
+  if(!child||!title){if(Object.values(o).some(v=>xlStr(v)))errors.push('School row '+o.__row+': Child and Title are required');continue}
+  if(!childOk(child,'School',o))continue;
+  const feeDueDate=dateField(o,'School','Fee Due Date'),examDate=dateField(o,'School','Exam Date');
+  if(feeDueDate===null||examDate===null)continue;
+  const feeRaw=get(o,'Fee Amount'),feeAmount=feeRaw===''?'' : xlAmount(feeRaw);
+  if(feeAmount===null){errors.push('School row '+o.__row+': invalid Fee Amount');continue}
+  const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Attachment Link','Link')));
+  records.school.push({id:uid(),name:title,title,child,school:xlStr(get(o,'School Name','School')),
+   className:xlStr(get(o,'Class')),section:xlStr(get(o,'Section')),feeAmount,feeDueDate,examDate,
+   teacherName:xlStr(get(o,'Teacher Name')),teacherPhone:xlStr(get(o,'Teacher Phone')),
+   link,driveLink:link,driveFileId:parseDriveId(link)||'',note:xlStr(get(o,'Note')),createdAt:Date.now()})}
+ for(const o of rowsFor('homework')){
+  if(isExample(o))continue;
+  const child=xlStr(get(o,'Child')),task=xlStr(get(o,'Homework Task','Task','Name'));
+  if(!child||!task){if(Object.values(o).some(v=>xlStr(v)))errors.push('Homework row '+o.__row+': Child and Homework Task are required');continue}
+  if(!childOk(child,'Homework',o))continue;
+  const date=dateField(o,'Homework','Date'),dueDate=dateField(o,'Homework','Due Date');
+  if(date===null||dueDate===null)continue;
+  const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Attachment Link','Link')));
+  records.homework.push({id:uid(),name:task,task,child,subject:xlStr(get(o,'Subject')),
+   date:date||localToday(),dueDate:dueDate||date||localToday(),
+   repeat:['once','weekdays','daily'].includes(xlStr(get(o,'Repeat')).toLowerCase())?xlStr(get(o,'Repeat')).toLowerCase():'once',
+   done:xlYes(get(o,'Done')),link,driveLink:link,driveFileId:parseDriveId(link)||'',
+   note:xlStr(get(o,'Note')),createdAt:Date.now()})}
+ for(const o of rowsFor('money')){
+  if(isExample(o))continue;
+  const type=xlStr(get(o,'Type')).toLowerCase(),name=xlStr(get(o,'Name')),amount=xlAmount(get(o,'Amount'));
+  if(!name&&type===''&&get(o,'Amount')==='')continue;
+  if(!['income','expense'].includes(type)||!name||!(amount>0)){errors.push('Money row '+o.__row+': Type (Income/Expense), Name and Amount > 0 are required');continue}
+  const date=dateField(o,'Money','Date');if(date===null)continue;
+  const category=xlStr(get(o,'Category'));
+  records.money.push({id:uid(),type,name,category,amount,date:date||localToday(),
+   emi:xlYes(get(o,'Monthly EMI','EMI'))||/loan EMI/i.test(category),
+   dueDay:Math.min(31,Math.max(1,+get(o,'Due Day')||+(date||localToday()).slice(8)||1)),
+   note:xlStr(get(o,'Note'))})}
+ for(const o of rowsFor('bills')){
+  if(isExample(o))continue;
+  const name=xlStr(get(o,'Bill / EMI Name','Name')),amount=xlAmount(get(o,'Amount')),dueDay=+get(o,'Due Day');
+  if(!name&&get(o,'Amount')==='')continue;
+  if(!name||!(amount>0)||!(dueDay>=1&&dueDay<=31)){errors.push('Bills row '+o.__row+': Name, Amount > 0 and Due Day 1-31 are required');continue}
+  records.bills.push({id:uid(),name,amount,dueDay:Math.round(dueDay),category:xlStr(get(o,'Category'))||'Other',
+   remindDays:Math.max(0,+get(o,'Remind Days Before')||0),
+   paidMonths:xlYes(get(o,'Paid This Month'))?[localToday().slice(0,7)]:[],note:xlStr(get(o,'Note'))})}
+ for(const o of rowsFor('reminders')){
+  if(isExample(o))continue;
+  const name=xlStr(get(o,'Name'));if(!name){if(Object.values(o).some(v=>xlStr(v)))errors.push('Reminders row '+o.__row+': Name is required');continue}
+  const date=dateField(o,'Reminders','Date');if(date===null)continue;
+  let time=xlStr(get(o,'Time'));
+  if(time&&/^\d{1,2}:\d{2}/.test(time))time=time.slice(0,5).padStart(5,'0');else if(time)time='';
+  records.reminders.push({id:uid(),name,when:xlStr(get(o,'Note')),date,time:time||'09:00',
+   repeat:['once','daily','weekly','monthly','yearly'].includes(xlStr(get(o,'Repeat')).toLowerCase())?xlStr(get(o,'Repeat')).toLowerCase():'once',
+   remindBefore:xlStr(get(o,'Remind Before'))||'same',assignee:xlStr(get(o,'For Whom','Assignee'))||'Family',
+   done:xlYes(get(o,'Done'))})}
+ // Duplicate detection against existing data and within the file.
+ let duplicates=0;const dupCounts={};
+ for(const kind of Object.keys(records)){
+  const seen=new Set((db[kind]||[]).map(x=>masterSignature(kind,x)));
+  records[kind]=records[kind].filter(x=>{const sig=masterSignature(kind,x);
+   if(seen.has(sig)){duplicates++;dupCounts[kind]=(dupCounts[kind]||0)+1;return false}
+   seen.add(sig);return true})}
+ const counts={};let total=0;
+ for(const kind of Object.keys(records)){counts[kind]=records[kind].length;total+=counts[kind]}
+ return{records,counts,total,duplicates,dupCounts,errors,warnings}}
+function masterPreviewHtml(p,fileName){
+ const labels={people:'Family',docs:'Documents',medical:'Medical',school:'School',homework:'Homework',money:'Money',bills:'Bills',reminders:'Reminders'};
+ const lines=Object.keys(labels).map(k=>labels[k]+': '+p.counts[k]+(p.dupCounts[k]?' ('+p.dupCounts[k]+' duplicate skipped)':'')).join('<br>');
+ const issues=[...p.errors.map(e=>'❌ '+e),...p.warnings.map(w=>'⚠️ '+w)];
+ return '<b>Preview — '+esc(fileName)+'</b><br>'+lines+'<br><b>Total new records: '+p.total+'</b>'+
+  (p.duplicates?'<br>Duplicates skipped: '+p.duplicates:'')+
+  (issues.length?'<br><br>'+issues.slice(0,12).map(esc).join('<br>')+(issues.length>12?'<br>…and '+(issues.length-12)+' more':''):'')+
+  '<br><br>Execute merges only — nothing existing is deleted.'}
+// Minimal offline .xlsx reader (zip + XML) so Excel import works without CDN.
+async function unzipXlsx(buf){
+ const bytes=new Uint8Array(buf),dv=new DataView(buf);
+ let eocd=-1;
+ for(let i=bytes.length-22;i>=Math.max(0,bytes.length-66000);i--)
+  if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}
+ if(eocd<0)throw new Error('not_xlsx');
+ const count=dv.getUint16(eocd+10,true);let off=dv.getUint32(eocd+16,true);
+ const files={};const dec=new TextDecoder();
+ for(let n=0;n<count;n++){
+  if(dv.getUint32(off,true)!==0x02014b50)break;
+  const method=dv.getUint16(off+10,true),csize=dv.getUint32(off+20,true);
+  const nlen=dv.getUint16(off+28,true),elen=dv.getUint16(off+30,true),clen=dv.getUint16(off+32,true);
+  const lhoff=dv.getUint32(off+42,true);
+  const name=dec.decode(bytes.slice(off+46,off+46+nlen));
+  const lnlen=dv.getUint16(lhoff+26,true),lelen=dv.getUint16(lhoff+28,true);
+  const start=lhoff+30+lnlen+lelen,data=bytes.slice(start,start+csize);
+  if(method===0)files[name]=data;
+  else if(method===8&&window.DecompressionStream){
+   const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+   files[name]=new Uint8Array(await new Response(stream).arrayBuffer())}
+  off+=46+nlen+elen+clen}
+ return files}
+async function parseXlsxOffline(buf){
+ const files=await unzipXlsx(buf),dec=new TextDecoder(),parser=new DOMParser();
+ const xml=name=>files[name]?parser.parseFromString(dec.decode(files[name]),'text/xml'):null;
+ const shared=[];
+ const ss=xml('xl/sharedStrings.xml');
+ if(ss)ss.querySelectorAll('si').forEach(si=>shared.push([...si.querySelectorAll('t')].map(t=>t.textContent).join('')));
+ const wb=xml('xl/workbook.xml');if(!wb)throw new Error('not_xlsx');
+ const rels={};const relDoc=xml('xl/_rels/workbook.xml.rels');
+ if(relDoc)relDoc.querySelectorAll('Relationship').forEach(r=>rels[r.getAttribute('Id')]=r.getAttribute('Target'));
+ const sheets={};
+ for(const sh of wb.querySelectorAll('sheet')){
+  const name=sh.getAttribute('name');
+  let target=rels[sh.getAttribute('r:id')]||'';
+  if(target.startsWith('/'))target=target.slice(1);
+  else if(!target.startsWith('xl/'))target='xl/'+target;
+  const doc=xml(target);if(!doc){sheets[name]=[];continue}
+  const rows=[];
+  doc.querySelectorAll('row').forEach(rowEl=>{
+   const row=[];
+   rowEl.querySelectorAll('c').forEach(c=>{
+    const ref=c.getAttribute('r')||'',letters=(ref.match(/^[A-Z]+/)||['A'])[0];
+    let idx=0;for(const ch of letters)idx=idx*26+(ch.charCodeAt(0)-64);idx--;
+    const t=c.getAttribute('t');let v='';
+    if(t==='inlineStr')v=[...c.querySelectorAll('t')].map(x=>x.textContent).join('');
+    else{const vEl=c.querySelector('v');v=vEl?vEl.textContent:'';
+     if(t==='s')v=shared[+v]??'';
+     else if(t==='b')v=v==='1'?'Yes':'No';
+     else if(t!=='str'&&v!==''&&!isNaN(+v))v=+v}
+    row[idx]=v});
+   rows.push(row)});
+  sheets[name]=rows}
+ return sheets}
+async function handleMasterFile(file){
+ const status=document.getElementById('masterStatus'),btn=document.getElementById('masterExecute');
+ masterImport=null;btn.disabled=true;
+ status.innerHTML='Reading '+esc(file.name)+'…';
+ try{
+  let sheets={};
+  if(/\.csv$/i.test(file.name)){
+   const rows=parseCsv(await file.text());
+   const base=file.name.replace(/\.csv$/i,'');
+   let sheetName=MASTER_SHEETS[xlNorm(base)]?base:null;
+   if(!sheetName){const head=(rows[0]||[]).map(xlNorm);
+    if(head.includes('familymember'))sheetName='Medical';
+    else if(head.includes('homeworktask'))sheetName='Homework';
+    else if(head.includes('documentname'))sheetName='Documents';
+    else if(head.includes('child'))sheetName='School';
+    else if(head.includes('type')&&head.includes('amount'))sheetName='Money';
+    else if(head.includes('relation'))sheetName='Family';
+    else if(head.includes('dueday'))sheetName='Bills';
+    else sheetName='Reminders'}
+   sheets[sheetName]=rows;
+  }else{
+   const buf=await file.arrayBuffer();
+   try{sheets=await parseXlsxOffline(buf)}
+   catch{let XLSX;
+    try{XLSX=await loadXlsx()}
+    catch{status.innerHTML='⚠️ Could not read this Excel file. Use the Master Template .xlsx, or save the sheet as CSV and upload the CSV.';return}
+    const wb=XLSX.read(buf,{type:'array',cellDates:true});
+    for(const name of wb.SheetNames)
+     sheets[name]=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:true})}
+  }
+  masterImport=buildMasterImport(sheets);
+  status.innerHTML=masterPreviewHtml(masterImport,file.name);
+  btn.disabled=masterImport.total===0;
+  if(masterImport.total===0)status.innerHTML+='<br><b>No new records to import.</b>';
+ }catch(e){status.innerHTML='❌ Could not read this file. Use the Master Template .xlsx or a CSV with the same headings. ('+esc(e.message||e)+')'}}
+function executeMasterImport(){
+ if(!masterImport||!masterImport.total)return;
+ let added=0;
+ for(const kind of Object.keys(masterImport.records)){
+  db[kind].push(...masterImport.records[kind]);added+=masterImport.records[kind].length}
+ masterImport=null;save();render();
+ toast('Excel import done ✓ '+added+' records added — auto backup started')}
+
 function openFileBackup(){
  const sheet=document.getElementById('sheet');
  sheet.innerHTML=`<div class="panel"><h2>Backup</h2>

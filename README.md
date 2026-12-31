@@ -26,3 +26,11 @@ install & data safety, version).
   JavaScript origins, or it shows an origin error.
 - Import-from-Drive choosing any file needs a Google Picker API key in
   Settings → Advanced; without it, app-uploaded files + paste-link import.
+
+## Master Excel import (v16)
+Settings → Master Excel import: download Family-One-Master-Template.xlsx,
+fill sheets (Family, Documents, Medical, School, Homework, Money, Bills,
+Reminders), upload .xlsx/.csv, check preview, Execute Import. Merge only,
+duplicates skipped, EXAMPLE rows skipped, auto backup after import.
+Embedded Excel images are not extracted — use the Image / Document Link
+(Google Drive) column or upload the image in the app after import.
