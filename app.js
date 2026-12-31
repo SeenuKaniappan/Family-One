@@ -48,7 +48,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:32,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:33,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -69,7 +69,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=32;
+db.version=33;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -159,7 +159,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v32';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v33';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -678,7 +678,7 @@ const expiryInfo=d=>{const n=daysTo(d.expiryDate);if(n===null)return null;
 const docOwner=d=>d.owner||'Family';
 const docSub=d=>['👤 '+docOwner(d),(d.docType&&d.docType!==d.name)?d.docType:'',expiryInfo(d)?.label||'',d.fileName,d.size?fmtSize(d.size):'',d.note||'',
  d.driveFileId?'In Google Drive ✓':(d.link?'Link saved':'')].filter(Boolean).join(' · ');
-const medMember=m=>m.member||'';
+const medMember=m=>m.member||m.owner||'';
 const medTitle=m=>m.title||m.name||'Medical record';
 const nextVisitInfo=m=>{const n=daysTo(m.nextVisit);if(n===null)return null;
  return n<0?{n,label:'⚠️ Next visit was '+fmtDate(m.nextVisit),cls:'expired'}:n===0?{n,label:'🏥 Next visit today',cls:'soon'}:
@@ -881,6 +881,25 @@ const NAME_GROUPS=[['pranava vel','pranavavel','pranava','pranav vel','pranav'],
  ['seenu','seenu kanniyappan','k seenu','seenu kanniappan']];
 const nameKeys=v=>{const n=normName(v);if(!n)return[];const g=NAME_GROUPS.find(x=>x.includes(n));return g||[n]};
 const isUnassigned=v=>{const n=normName(v);return !n||n==='family'};
+// v33: canonical person key so variants (Seenu / K Seenu / Seenu Kanniyappan,
+// Pranavavel / Pranava Vel, Amma / Mariammal, Appa / Kanniappan) filter as one person.
+const canonKey=v=>isUnassigned(v)?'__family':(nameKeys(v)[0]||normName(v));
+const canonLabel=v=>{const k=canonKey(v);return k==='__family'?'Family':k==='seenu'?'Seenu':k==='pranava vel'?'Pranava Vel':k==='amma'?'Amma':k==='appa'?'Appa':String(v||'').trim()};
+const filterOpts=values=>{const seen=new Map();(values||[]).forEach(v=>{const k=canonKey(v);if(!seen.has(k))seen.set(k,{key:k,label:canonLabel(v)})});return[...seen.values()]};
+const filterChips=(opts,current,attr)=>opts.length>1?`<div class="chips wrapchips">${[{key:'All',label:'All'},...opts].map(o=>`<button type="button" class="chip ${current===o.key?'on':''}" ${attr}="${esc(o.key)}">${esc(o.label)}</button>`).join('')}</div>`:'';
+const searchText=(...parts)=>parts.flatMap(x=>Array.isArray(x)?x:[x]).filter(x=>x!==null&&x!==undefined&&x!=='').join(' ').toLowerCase();
+const matchesSearch=(hay,q)=>{const toks=String(q||'').trim().toLowerCase().split(/\s+/).filter(Boolean);return toks.every(t=>String(hay||'').includes(t))};
+const searchQ={};
+// v33: one filter+search applier for every list. Rows carry canonical person key
+// in data-owner/data-member/data-child and lowercase haystack in data-search.
+function applyRowFilter(listSel,attr,filterKey,query,noMatchId){
+ let shown=0;
+ document.querySelectorAll(listSel+' .docrow').forEach(r=>{
+  const hit=matchesSearch(r.dataset.search||'',query)&&(filterKey==='All'||r.dataset[attr]===filterKey);
+  r.hidden=!hit;if(hit)shown++});
+ const nm=noMatchId&&document.getElementById(noMatchId);
+ if(nm)nm.hidden=shown>0||!document.querySelector(listSel+' .docrow');
+ return shown}
 const KNOWN_CHILDREN=['harini','pranava vel','pranavavel','pranava','pranav vel','pranav'];
 const isKnownChildName=v=>KNOWN_CHILDREN.includes(normName(v));
 const ADULT_RELATIONS=['father','mother','wife','husband','self','parent','parents','spouse','appa','amma','grandfather','grandmother','grandparent','brother','sister','uncle','aunt'];
@@ -972,7 +991,7 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
-let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All',selectedSectionId=null,customOwnerFilter='All';
+let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',moneyPersonFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All',remFilter='All',selectedSectionId=null,customOwnerFilter='All';
 const customSub=x=>[x.driveMissing?'⚠️ Not seen in Drive — app record kept':'',x.owner?'👤 '+x.owner:'',x.date?fmtDate(x.date):'',
  expiryInfo(x)?.label||'',+x.amount?fmt(x.amount):'',x.note||''].filter(Boolean).join(' · ');
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
@@ -1017,11 +1036,13 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v32 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v33 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
-  const list=[...db.money].reverse().filter(m=>(moneyFilter==='all'||(moneyFilter==='emi'?m.emi:m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter));
+  const moneyPerson=m=>m.owner||m.member||m.person||'Family';
+  const moneyOpts=filterOpts(db.money.map(moneyPerson));
+  const list=[...db.money].reverse().filter(m=>(moneyFilter==='all'||(moneyFilter==='emi'?m.emi:m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(moneyPerson(m))===moneyPersonFilter));
   const catTotals={};db.money.filter(m=>m.type==='expense'&&String(m.date||'').slice(0,7)===localToday().slice(0,7))
    .forEach(m=>{const c=m.category||'Other expense';catTotals[c]=(catTotals[c]||0)+ +m.amount});
   const topCats=Object.entries(catTotals).sort((a,b)=>b[1]-a[1]).slice(0,3);
@@ -1031,12 +1052,14 @@ function render(){
  <button class="primary" data-add="money">+ Add income / expense</button>
  <button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
  <h3>Bills &amp; EMI due dates</h3>
- ${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay} · next ${billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}${billPaid(b)?' · paid this month':' · not paid'}${b.remindDays?' · remind '+b.remindDays+' day(s) before':''}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No bills/EMI due dates yet — tap Add bill / EMI above')}
+ <div id="billList">${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),b=>`<div class="row billrow docrow" data-search="${esc(searchText(b.name,b.category,b.owner,b.member,b.note,b.amount))}"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay} · next ${billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}${billPaid(b)?' · paid this month':' · not paid'}${b.remindDays?' · remind '+b.remindDays+' day(s) before':''}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No bills/EMI due dates yet — tap Add bill / EMI above')}</div>
  <div class="chips">${mf.map(x=>`<button type="button" class="chip ${moneyFilter===x[0]?'on':''}" data-mfilter="${x[0]}">${x[1]}</button>`).join('')}</div>
+ ${filterChips(moneyOpts,moneyPersonFilter,'data-money-person')}
+ ${db.money.length||db.bills.length?`<input id="moneySearch" type="search" placeholder="🔍 Search money / bills — name, category, person…" aria-label="Search money and bills" value="${esc(searchQ.money||'')}">`:''}
  ${usedCats.length?`<label>Category filter</label><select id="moneyCatFilter"><option>All</option>${usedCats.map(c=>`<option ${moneyCatFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`:''}
  <h3>${moneyFilter==='emi'?'EMI list':'Entries'}</h3>
- ${rows(list,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span></button><span class="rowend"><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
-   moneyFilter==='emi'?'No EMI yet — tap Add above and tick Monthly EMI':'No entries here yet — tap Add above')}`}
+ <div id="moneyList">${rows(list,m=>`<div class="row docrow" data-search="${esc(searchText(m.name,m.category,moneyPerson(m),m.note,m.date,m.amount,m.type))}"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span></button><span class="rowend"><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
+   moneyPersonFilter!=='All'?'No entries for this person yet':moneyFilter==='emi'?'No EMI yet — tap Add above and tick Monthly EMI':'No entries here yet — tap Add above')}<div class="row empty" id="moneyNoMatch" hidden>No money entry matches your search.</div></div>`}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>
  <p class="hint">Tap a name to see everything related to that person — documents, medical, school, homework and reminders.</p>`+
   rows(db.people,p=>{const rel=relatedFor(p),showSchool=isChildPerson(p);
@@ -1048,34 +1071,36 @@ function render(){
  <button type="button" class="ghost importbtn" id="importDrive">⬇️ Import from Google Drive</button>
  <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>
  <p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details in notes. Share Aadhaar/PAN only with trusted people.</p>
- ${db.docs.length?`<div class="chips wrapchips">${['All',...new Set(db.docs.map(docOwner))].map(o=>`<button type="button" class="chip ${docOwnerFilter===o?'on':''}" data-owner-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
- ${db.docs.length>1?`<input id="docSearch" type="search" placeholder="🔍 Search documents — Aadhaar, PAN, RC…" aria-label="Search documents">
+ ${filterChips(filterOpts(db.docs.map(d=>docOwner(d))),docOwnerFilter,'data-owner-filter')}
+ ${db.docs.length?`<input id="docSearch" type="search" placeholder="🔍 Search documents — name, person, type, file…" aria-label="Search documents" value="${esc(searchQ.docs||'')}">
  <p class="hint" id="docCount">${db.docs.length} documents</p>`:''}<div id="docList">`+
-  rows(db.docs,d=>`<div class="row docrow" data-owner="${esc(docOwner(d))}" data-search="${esc(((d.name||'')+' '+(d.docType||'')+' '+docOwner(d)+' '+(d.expiryDate||'')+' '+(d.note||'')+' '+(d.fileName||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="docs" data-edit-id="${esc(d.id)}"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><em>›</em></button><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button>${actBtns('docs',d.id)}</span></div>`,'No documents yet — tap Add above')+
-  `<div class="row empty" id="docNoMatch" hidden>No document matches your search.</div></div>`}
+  rows(db.docs,d=>`<div class="row docrow" data-owner="${esc(canonKey(docOwner(d)))}" data-search="${esc(searchText(d.name,d.title,docOwner(d),d.member,d.docType,d.expiryDate,d.note,d.fileName,d.driveFileId))}"><button type="button" class="rowmain docname" data-edit-kind="docs" data-edit-id="${esc(d.id)}"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><em>›</em></button><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button>${actBtns('docs',d.id)}</span></div>`,'No documents yet — tap Add above')+
+  `<div class="row empty" id="docNoMatch" hidden>No document matches — try another name or person.</div></div>`}
  if(screen==='reminders'){const sorted=[...db.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0));
   h=`<button class="primary" data-add="reminders">+ Add reminder</button>
+ ${filterChips(filterOpts(db.reminders.map(r=>r.assignee||r.member||'Family')),remFilter,'data-rem-filter')}
+ ${db.reminders.length?`<input id="remSearch" type="search" placeholder="🔍 Search reminders — name, person…" aria-label="Search reminders" value="${esc(searchQ.reminders||'')}">`:''}
  ${'Notification'in window&&Notification.permission==='default'?'<button type="button" class="ghost" id="notifBtn">🔔 Enable phone notifications</button>':''}
  <p class="hint">Tap a reminder to mark it done. ${db.reminders.filter(r=>!r.done).length} pending. Use 📅 Calendar for a reliable phone-calendar reminder (best on iPhone).</p>`+
-  rows(sorted,r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet — tap Add above')}
+  '<div id="remList">'+rows(sorted,r=>`<div class="row docrow ${r.done?'done':''}" data-member="${esc(canonKey(r.assignee||r.member||'Family'))}" data-search="${esc(searchText(r.name,r.assignee,r.member,r.note,r.date,r.time))}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet — tap Add above')+'<div class="row empty" id="remNoMatch" hidden>No reminder matches — try another name or person.</div></div>'}
  if(screen==='medical'){const medMembers=[...new Set(db.medical.map(medMember).filter(Boolean))];
   h=`<button class="primary" data-add="medical">+ Add medical record</button>
  <p class="hint">Doctor visit, medicine, next visit and prescription/report — all in one record.</p><p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details here.</p>
- ${medMembers.length>1?`<div class="chips wrapchips">${['All',...medMembers].map(o=>`<button type="button" class="chip ${medFilter===o?'on':''}" data-med-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
- ${db.medical.length>1?'<input id="medSearch" type="search" placeholder="🔍 Search medical — name, doctor, medicine…" aria-label="Search medical records">':''}<div id="medList">`+
-  rows(db.medical,m=>`<div class="row docrow" data-member="${esc(medMember(m))}" data-search="${esc((medTitle(m)+' '+medMember(m)+' '+(m.doctor||'')+' '+(m.medicine||'')+' '+(m.allergy||'')+' '+(m.note||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet — tap Add above')+
-  `<div class="row empty" id="medNoMatch" hidden>No medical record matches your search.</div></div>`}
+ ${filterChips(filterOpts(db.medical.map(m=>medMember(m)||'Family')),medFilter,'data-med-filter')}
+ ${db.medical.length?`<input id="medSearch" type="search" placeholder="🔍 Search medical — problem, person, doctor, medicine, file…" aria-label="Search medical records" value="${esc(searchQ.medical||'')}">`:''}<div id="medList">`+
+  rows(db.medical,m=>`<div class="row docrow" data-member="${esc(canonKey(medMember(m)||'Family'))}" data-search="${esc(searchText(medTitle(m),m.name,medMember(m),m.owner,m.doctor,m.medicine,m.allergy,m.note,m.fileName,m.date,m.nextVisit))}"><button type="button" class="rowmain docname" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet — tap Add above')+
+  `<div class="row empty" id="medNoMatch" hidden>No medical record for this person / search.</div></div>`}
  if(screen==='school'){const kids=[...new Set(db.school.map(m=>m.child).filter(Boolean))];
   const hwSorted=[...db.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)||String(a.dueDate||a.date).localeCompare(String(b.dueDate||b.date)));
   h=`<div class="guide"><div class="guidehead"><b>📚 Homework — ${hwToday().length} pending today · ${hwPending().length} pending total</b></div>
   <button class="primary" data-add="homework">+ Add homework</button>
-  ${rows(hwSorted,h=>`<div class="row ${h.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(h.id)}"><span>${h.done?'✅':'📚'} ${esc(h.task||h.name)}<small>${esc(hwSub(h))}</small></span><em>${h.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(h)?`<a class="smallbtn" href="${esc(docLink(h))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',h.id)}</span></div>`,'No homework yet — tap Add homework')}</div>
+  <div id="hwList">${rows(hwSorted,h=>`<div class="row docrow ${h.done?'done':''}" data-child="${esc(canonKey(h.child||h.member||'Family'))}" data-search="${esc(searchText(h.task,h.name,h.subject,h.child,h.member,h.note,h.fileName))}"><button type="button" class="rowmain" data-hw-toggle="${esc(h.id)}"><span>${h.done?'✅':'📚'} ${esc(h.task||h.name)}<small>${esc(hwSub(h))}</small></span><em>${h.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(h)?`<a class="smallbtn" href="${esc(docLink(h))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',h.id)}</span></div>`,'No homework yet — tap Add homework')}<div class="row empty" id="hwNoMatch" hidden>No homework for this child / search.</div></div></div>
   <button class="primary" data-add="school">+ Add school note</button>
  <p class="hint">Child, school, class/section, fees, exam, teacher and homework — all in one note.</p>
- ${kids.length>1?`<div class="chips wrapchips">${['All',...kids].map(o=>`<button type="button" class="chip ${schoolFilter===o?'on':''}" data-school-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
- ${db.school.length>1?'<input id="schoolSearch" type="search" placeholder="🔍 Search school — fees, exam, teacher…" aria-label="Search school notes">':''}<div id="schoolList">`+
-  rows(db.school,m=>`<div class="row docrow" data-child="${esc(m.child||'')}" data-search="${esc((schoolTitle(m)+' '+(m.child||'')+' '+(m.school||'')+' '+(m.className||'')+' '+(m.teacherName||'')+' '+(m.note||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school notes yet — tap Add above')+
-  `<div class="row empty" id="schoolNoMatch" hidden>No school note matches your search.</div></div>`}
+ ${filterChips(filterOpts([...db.school.map(m=>m.child||m.member||'Family'),...db.homework.map(h=>h.child||h.member||'Family')]),schoolFilter,'data-school-filter')}
+ ${db.school.length||db.homework.length?`<input id="schoolSearch" type="search" placeholder="🔍 Search school / homework — name, child, subject, teacher, file…" aria-label="Search school notes and homework" value="${esc(searchQ.school||'')}">`:''}<div id="schoolList">`+
+  rows(db.school,m=>`<div class="row docrow" data-child="${esc(canonKey(m.child||m.member||'Family'))}" data-search="${esc(searchText(schoolTitle(m),m.name,m.child,m.member,m.school,m.className,m.section,m.teacherName,m.note,m.fileName))}"><button type="button" class="rowmain docname" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school notes yet — tap Add above')+
+  `<div class="row empty" id="schoolNoMatch" hidden>No school note for this child / search.</div></div>`}
 
  if(screen==='member'){
   const person=selectedPersonId==='__family'?{id:'__family',name:'Family / unassigned',relation:'Records with no person selected'}
@@ -1112,7 +1137,7 @@ function render(){
     x=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="custom:${esc(g.sec.id)}" data-edit-id="${esc(x.id)}"><span>${esc(g.sec.icon||'📂')} ${esc(x.name)}<small>${esc(customSub(x)||'Saved record')}</small></span><em>›</em></button><span class="docactions">${docLink(x)?`<a class="docbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('custom:'+g.sec.id,x.id)}</span></div>`,'')).join('')}
  if(screen==='custom'){const sec=sectionById(selectedSectionId);
   if(!sec){screen='home';return render()}
-  const list=customList(sec.id),owners=[...new Set(list.map(x=>x.owner||'Family'))];
+  const list=customList(sec.id),owners=filterOpts(list.map(x=>x.owner||x.member||'Family'));
   h=`<button type="button" class="ghost backbtn" data-go="home">‹ Back to Home</button>
   <div class="hero"><small>${esc(sec.icon||'📂')} Section</small><b>${esc(sec.name)}</b>
   <span>${list.length} record${list.length===1?'':'s'} · tap a record to edit</span></div>
@@ -1121,12 +1146,12 @@ function render(){
    :driveState.connected?`<button type="button" class="ghost importbtn" data-create-drive-folder="${esc(sec.id)}">📁 Create Drive folder — Family One / ${esc(sec.name)}</button>`
    :`<button type="button" class="ghost importbtn" data-connect-drive-folder="${esc(sec.id)}">☁️ Connect Drive to create folder — Family One / ${esc(sec.name)}</button><p class="hint">Drive folder pending. It will be created automatically when you connect Google Drive.</p>`}
   <p class="hint">🛡️ Deleting a record or section in this app only removes it from the app. It never deletes the file or folder from Google Drive.</p>
-  ${owners.length>1?`<div class="chips wrapchips">${['All',...owners].map(o=>`<button type="button" class="chip ${customOwnerFilter===o?'on':''}" data-custom-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
-  ${list.length>1?`<input id="customSearch" type="search" placeholder="🔍 Search ${esc(sec.name)}…" aria-label="Search section">`:''}
+  ${filterChips(owners,customOwnerFilter,'data-custom-filter')}
+  ${list.length?`<input id="customSearch" type="search" placeholder="🔍 Search ${esc(sec.name)} — name, person, note, file…" aria-label="Search section" value="${esc(searchQ.custom||'')}">`:''}
   <div id="customList">`+
-  rows(list,x=>`<div class="row docrow" data-owner="${esc(x.owner||'Family')}" data-search="${esc(((x.name||'')+' '+(x.owner||'')+' '+(x.note||'')+' '+(x.date||'')+' '+(x.expiryDate||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="custom:${esc(sec.id)}" data-edit-id="${esc(x.id)}"><span>${esc(sec.icon||'📂')} ${esc(x.name)}<small>${esc(customSub(x)||'Saved record')}</small></span><em>›</em></button><span class="docactions">${docLink(x)?`<a class="docbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('custom:'+sec.id,x.id)}</span></div>`,
+  rows(list,x=>`<div class="row docrow" data-owner="${esc(canonKey(x.owner||x.member||'Family'))}" data-search="${esc(searchText(x.name,x.title,x.owner,x.member,x.note,x.date,x.expiryDate,x.fileName,x.amount))}"><button type="button" class="rowmain docname" data-edit-kind="custom:${esc(sec.id)}" data-edit-id="${esc(x.id)}"><span>${esc(sec.icon||'📂')} ${esc(x.name)}<small>${esc(customSub(x)||'Saved record')}</small></span><em>›</em></button><span class="docactions">${docLink(x)?`<a class="docbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('custom:'+sec.id,x.id)}</span></div>`,
    'No records in '+esc(sec.name)+' yet — tap Add above')+
-  `<div class="row empty" id="customNoMatch" hidden>No record matches your search.</div></div>
+  `<div class="row empty" id="customNoMatch" hidden>No record for this person / search.</div></div>
   ${!list.length&&canDelete()?`<button type="button" class="ghost" data-del-section="${esc(sec.id)}">🗑️ Delete this empty section</button>`:''}`}
  if(screen==='settings'){h=syncCardHtml()+`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
@@ -1193,7 +1218,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v32</p></div>`}
+ <p class="footer">Family One v33</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1227,11 +1252,9 @@ function render(){
   toast(n?'Created '+n+' Drive section folder(s) ✓':'All section Drive folders are ready ✓')};
  document.querySelectorAll('[data-custom-filter]').forEach(b=>b.onclick=()=>{customOwnerFilter=b.dataset.customFilter;render()});
  const cs=document.getElementById('customSearch');
- const applyCustom=()=>{const q=cs?cs.value.trim().toLowerCase():'';let shown=0;
-  document.querySelectorAll('#customList .docrow').forEach(r=>{const hit=(!q||r.dataset.search.includes(q))&&(customOwnerFilter==='All'||r.dataset.owner===customOwnerFilter);r.hidden=!hit;if(hit)shown++});
-  const nm=document.getElementById('customNoMatch');if(nm)nm.hidden=shown>0};
- if(cs)cs.oninput=applyCustom;
- if(customOwnerFilter!=='All')applyCustom();
+ const applyCustom=()=>applyRowFilter('#customList','owner',customOwnerFilter,searchQ.custom||'','customNoMatch');
+ if(cs)cs.oninput=()=>{searchQ.custom=cs.value;applyCustom()};
+ applyCustom();
  document.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>{selectedPersonId=b.dataset.person;screen='member';render();scrollTo(0,0)});
  document.querySelectorAll('[data-quick-person]').forEach(b=>b.onclick=()=>openAdd(b.dataset.quickPerson,null,b.dataset.prefill));
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openAdd(b.dataset.add));
@@ -1247,11 +1270,9 @@ function render(){
  document.querySelectorAll('[data-owner-filter]').forEach(b=>b.onclick=()=>{docOwnerFilter=b.dataset.ownerFilter;render()});
  document.querySelectorAll('[data-med-filter]').forEach(b=>b.onclick=()=>{medFilter=b.dataset.medFilter;render()});
  const ms=document.getElementById('medSearch');
- const applyMedFilter=()=>{const q=ms?ms.value.trim().toLowerCase():'';let shown=0;
-  document.querySelectorAll('#medList .docrow').forEach(r=>{const hit=(!q||r.dataset.search.includes(q))&&(medFilter==='All'||r.dataset.member===medFilter);r.hidden=!hit;if(hit)shown++});
-  const nm=document.getElementById('medNoMatch');if(nm)nm.hidden=shown>0};
- if(ms)ms.oninput=applyMedFilter;
- if(medFilter!=='All')applyMedFilter();
+ const applyMedFilter=()=>applyRowFilter('#medList','member',medFilter,searchQ.medical||'','medNoMatch');
+ if(ms)ms.oninput=()=>{searchQ.medical=ms.value;applyMedFilter()};
+ applyMedFilter();
  document.querySelectorAll('[data-hw-toggle]').forEach(b=>b.onclick=()=>{const h=db.homework.find(x=>x.id===b.dataset.hwToggle);if(!h)return;
   if(!h.done&&h.repeat&&h.repeat!=='once'){const adv=iso=>{const d=new Date((iso||localToday())+'T00:00:00');
     do{d.setDate(d.getDate()+1)}while(h.repeat==='weekdays'&&(d.getDay()===0||d.getDay()===6));
@@ -1260,11 +1281,10 @@ function render(){
   else h.done=!h.done;save();render()});
  document.querySelectorAll('[data-school-filter]').forEach(b=>b.onclick=()=>{schoolFilter=b.dataset.schoolFilter;render()});
  const ss=document.getElementById('schoolSearch');
- const applySchoolFilter=()=>{const q=ss?ss.value.trim().toLowerCase():'';let shown=0;
-  document.querySelectorAll('#schoolList .docrow').forEach(r=>{const hit=(!q||r.dataset.search.includes(q))&&(schoolFilter==='All'||r.dataset.child===schoolFilter);r.hidden=!hit;if(hit)shown++});
-  const nm=document.getElementById('schoolNoMatch');if(nm)nm.hidden=shown>0};
- if(ss)ss.oninput=applySchoolFilter;
- if(schoolFilter!=='All')applySchoolFilter();
+ const applySchoolFilter=()=>{applyRowFilter('#schoolList','child',schoolFilter,searchQ.school||'','schoolNoMatch');
+  applyRowFilter('#hwList','child',schoolFilter,searchQ.school||'','hwNoMatch')};
+ if(ss)ss.oninput=()=>{searchQ.school=ss.value;applySchoolFilter()};
+ applySchoolFilter();
  document.querySelectorAll('[data-bill-paid]').forEach(b=>b.onclick=()=>toggleBillPaid(b.dataset.billPaid));
  document.querySelectorAll('[data-trash-restore]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;const t=db.trash.find(x=>x.id===b.dataset.trashRestore);
   if(!t)return;listForKind(t.kind).push(t.item);db.trash=db.trash.filter(x=>x.id!==t.id);save();render();toast('Restored ✓')});
@@ -1272,6 +1292,17 @@ function render(){
   db.trash=db.trash.filter(x=>x.id!==b.dataset.trashDel);save();render();toast('Deleted forever')}});
  const mcf=document.getElementById('moneyCatFilter');if(mcf)mcf.onchange=()=>{moneyCatFilter=mcf.value;render()};
  document.querySelectorAll('[data-mfilter]').forEach(b=>b.onclick=()=>{moneyFilter=b.dataset.mfilter;render()});
+ document.querySelectorAll('[data-money-person]').forEach(b=>b.onclick=()=>{moneyPersonFilter=b.dataset.moneyPerson;render()});
+ const mos=document.getElementById('moneySearch');
+ const applyMoneySearch=()=>{applyRowFilter('#moneyList','owner','All',searchQ.money||'','moneyNoMatch');
+  applyRowFilter('#billList','owner','All',searchQ.money||'',null)};
+ if(mos)mos.oninput=()=>{searchQ.money=mos.value;applyMoneySearch()};
+ applyMoneySearch();
+ document.querySelectorAll('[data-rem-filter]').forEach(b=>b.onclick=()=>{remFilter=b.dataset.remFilter;render()});
+ const rs=document.getElementById('remSearch');
+ const applyRemFilter=()=>applyRowFilter('#remList','member',remFilter,searchQ.reminders||'','remNoMatch');
+ if(rs)rs.oninput=()=>{searchQ.reminders=rs.value;applyRemFilter()};
+ applyRemFilter();
  document.querySelectorAll('[data-edit-kind]').forEach(b=>b.onclick=()=>openAdd(b.dataset.editKind,b.dataset.editId));
  document.querySelectorAll('[data-del-kind]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;
   const kind=b.dataset.delKind,id=b.dataset.delId,item=listForKind(kind).find(x=>x.id===id);
@@ -1289,11 +1320,11 @@ function render(){
  const in2=document.getElementById('installNow2');if(in2)in2.onclick=doInstall;
  const sg=document.getElementById('showGuide');if(sg)sg.onclick=()=>{db.settings.onboardDone=false;db.settings.installDismissed=false;save();screen='home';render();toast('Guide shown on Home')};
  const ds=document.getElementById('docSearch');
- if(ds)ds.oninput=()=>{const q=ds.value.trim().toLowerCase();let shown=0;
-  document.querySelectorAll('#docList .docrow').forEach(r=>{const hit=(!q||r.dataset.search.includes(q))&&(docOwnerFilter==='All'||r.dataset.owner===docOwnerFilter);r.hidden=!hit;if(hit)shown++});
-  const nm=document.getElementById('docNoMatch');if(nm)nm.hidden=shown>0;
-  const dc=document.getElementById('docCount');if(dc)dc.textContent=q?shown+' of '+db.docs.length+' documents':db.docs.length+' documents'};
- if(docOwnerFilter!=='All')document.querySelectorAll('#docList .docrow').forEach(r=>{r.hidden=r.dataset.owner!==docOwnerFilter});
+ const applyDocFilter=()=>{const shown=applyRowFilter('#docList','owner',docOwnerFilter,searchQ.docs||'','docNoMatch');
+  const dc=document.getElementById('docCount');
+  if(dc)dc.textContent=(searchQ.docs||docOwnerFilter!=='All')?shown+' of '+db.docs.length+' documents':db.docs.length+' documents'};
+ if(ds)ds.oninput=()=>{searchQ.docs=ds.value;applyDocFilter()};
+ applyDocFilter();
  document.querySelectorAll('[data-print-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.printDoc);if(d)openPrintDoc(d)});
  document.querySelectorAll('[data-share-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.shareDoc);if(d)shareDoc(d)});
  document.querySelectorAll('[data-download-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.downloadDoc);if(d)downloadDoc(d)});
@@ -2332,7 +2363,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:32,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:33,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2364,7 +2395,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=32;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=33;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
