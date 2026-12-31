@@ -1,0 +1,99 @@
+rules_version = '2';
+
+// Family One v17 — Family Sync (Firebase project: family-one-seenu)
+// One master admin only. Members sign in with their OWN Google account,
+// join with an invite code, can view/add/edit records, but can NEVER
+// delete: record tombstones (deleted=true), record deletes, member
+// removal and invite management are master-only in these rules too.
+//
+// Publish: Firebase Console -> Firestore Database -> Rules -> paste -> Publish.
+// Also: Authentication -> Settings -> Authorized domains ->
+// add seenukaniappan.github.io (and localhost for testing).
+//
+// Known limitation without Cloud Functions: anyone signed in who knows a
+// valid invite code can join that family (that is how invite codes work).
+// The master can stop a code any time with "New invite code" in the app,
+// and can remove any member. Invite codes cannot be listed/enumerated.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(familyId) {
+      return signedIn() && exists(
+        /databases/$(database)/documents/families/$(familyId)/members/$(request.auth.uid));
+    }
+
+    function isMaster(familyId) {
+      return signedIn() && get(
+        /databases/$(database)/documents/families/$(familyId)).data.masterUid == request.auth.uid;
+    }
+
+    function validInvite(familyId) {
+      return signedIn()
+        && request.resource.data.inviteCode is string
+        && exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode))
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.active == true
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.familyId == familyId;
+    }
+
+    // Invite codes: get-by-code only (no listing/enumeration).
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && isMaster(request.resource.data.familyId);
+      allow update, delete: if signedIn() && isMaster(resource.data.familyId);
+    }
+
+    match /families/{familyId} {
+      allow get: if isMember(familyId)
+        || (signedIn() && resource.data.masterUid == request.auth.uid);
+      // Lets the master find their family again on a new phone.
+      allow list: if signedIn() && resource.data.masterUid == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.masterUid == request.auth.uid
+        && request.resource.data.masterEmail == request.auth.token.email;
+      allow update, delete: if isMaster(familyId);
+
+      match /members/{memberId} {
+        allow get: if isMember(familyId)
+          || (signedIn() && memberId == request.auth.uid);
+        allow list: if isMember(familyId);
+        allow create: if signedIn() && memberId == request.auth.uid && (
+          (request.resource.data.role == 'master' && isMaster(familyId))
+          || (request.resource.data.role == 'member' && validInvite(familyId))
+        );
+        // Only the master may change a member doc, and never promote to master.
+        allow update: if isMaster(familyId)
+          && memberId != request.auth.uid
+          && request.resource.data.role == 'member';
+        // Master removes anyone; a member may leave (delete own doc).
+        // The master member doc can never be deleted by a non-master.
+        allow delete: if isMaster(familyId)
+          || (signedIn() && memberId == request.auth.uid
+              && resource.data.role != 'master');
+      }
+
+      match /records/{recordId} {
+        allow read: if isMember(familyId);
+        allow create: if isMember(familyId)
+          && request.resource.data.updatedBy == request.auth.uid
+          && (request.resource.data.deleted != true || isMaster(familyId));
+        // Members may create/edit live records. Creating a tombstone
+        // (deleted=true) or touching an existing tombstone is master-only,
+        // so a member can neither delete nor resurrect a deleted record.
+        allow update: if isMember(familyId)
+          && request.resource.data.updatedBy == request.auth.uid
+          && ((resource.data.deleted != true
+               && request.resource.data.deleted != true)
+              || isMaster(familyId));
+        allow delete: if isMaster(familyId);
+      }
+    }
+  }
+}

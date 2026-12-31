@@ -3,6 +3,7 @@ const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
 const OWNERS=['Family','Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Other'];
 const MEMBERS=['Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Family','Other'];
+// v17: Family Sync (Firebase) — one master admin, members cannot delete.
 // v16: School/Homework only for son/daughter/child members.
 // v15: tappable family member detail — everything related to that person in one place.
 // v14: full Medical form (member/date/doctor/medicine/next visit/allergy/attachment);
@@ -29,7 +30,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:16,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:17,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -42,14 +43,415 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=16;
+db.version=17;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
 saveLocal(); // persist version migration only; no auto-backup on open
-const save=()=>{saveLocal();scheduleDriveAuto();
+const save=()=>{saveLocal();scheduleDriveAuto();scheduleSyncUpload();
  if(appReady&&!driveState.connected&&!drivePromptShown){drivePromptShown=true;
   setTimeout(()=>toast('☁️ Not backed up — connect Google Drive in Settings for auto backup'),600)}};
+// ---- v17 Family Sync (Firebase Spark, free) ----
+// One master admin only. Members use their OWN Google account, can view/add/edit,
+// but can NEVER delete — enforced in UI, in delete guards, and in Firestore rules.
+// Photos/documents stay in Google Drive (links sync; the file stays in the
+// uploader's Drive and must be shared with family/master to open).
+const SYNC_KEY='familyOneSyncV1',SYNC_META_KEY='familyOneSyncMetaV1';
+const SYNC_COLLECTIONS=['people','docs','medical','school','homework','money','bills','reminders'];
+const FIREBASE_CONFIG={apiKey:'AIzaSyBlzGkgmxHPPrbsHdEIbSQt2UJo4qHwB0I',
+ authDomain:'family-one-seenu.firebaseapp.com',projectId:'family-one-seenu',
+ storageBucket:'family-one-seenu.firebasestorage.app',messagingSenderId:'924187629946',
+ appId:'1:924187629946:web:6ff5292f407586713c9ec3'};
+let syncState={};try{syncState=JSON.parse(localStorage.getItem(SYNC_KEY))||{}}catch{syncState={}}
+syncState={familyId:String(syncState.familyId||''),role:String(syncState.role||''),
+ inviteCode:String(syncState.inviteCode||''),familyName:String(syncState.familyName||''),
+ lastSyncedAt:+syncState.lastSyncedAt||0,pending:syncState.pending===true,
+ userEmail:String(syncState.userEmail||''),userName:String(syncState.userName||''),
+ pendingJoinCode:String(syncState.pendingJoinCode||'')};
+let syncMeta={hashes:{},stamps:{},data:{},cols:{}};
+try{const m=JSON.parse(localStorage.getItem(SYNC_META_KEY));if(m&&typeof m==='object')
+ syncMeta={hashes:m.hashes||{},stamps:m.stamps||{},data:m.data||{},cols:m.cols||{}}}catch{}
+const saveSyncState=()=>{try{localStorage.setItem(SYNC_KEY,JSON.stringify(syncState))}catch{}};
+const saveSyncMeta=()=>{try{localStorage.setItem(SYNC_META_KEY,JSON.stringify(syncMeta))}catch{}};
+try{const joinParam=new URLSearchParams(location.search).get('join');
+ if(joinParam){syncState.pendingJoinCode=joinParam.trim().toUpperCase();saveSyncState()}}catch{}
+const canDelete=()=>!syncState.familyId||syncState.role==='master';
+function guardDelete(){if(canDelete())return true;
+ toast('🔒 Only the master admin can delete. Ask the master admin.');return false}
+const stableStringify=v=>{if(v===null||typeof v!=='object')return JSON.stringify(v);
+ if(Array.isArray(v))return '['+v.map(stableStringify).join(',')+']';
+ return '{'+Object.keys(v).sort().filter(k=>v[k]!==undefined)
+  .map(k=>JSON.stringify(k)+':'+stableStringify(v[k])).join(',')+'}'};
+const syncHash=data=>stableStringify(data);
+function makeInviteCode(){const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';let out='';
+ const buf=new Uint32Array(8);
+ if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(buf);
+ else for(let i=0;i<8;i++)buf[i]=Math.floor(Math.random()*1e9);
+ for(let i=0;i<8;i++)out+=chars[buf[i]%chars.length];return out}
+const inviteLink=code=>location.origin+location.pathname+'?join='+encodeURIComponent(code||syncState.inviteCode);
+let fb=null,fbUser=null,syncMembers=[],syncFamily=null,syncUnsubs=[],syncTimer=null,
+ syncBusy=false,syncQueued=false,syncStatusMsg='',syncFirstRecords=false,syncJoinMerge=false,
+ syncMembersSeen=false,syncInitStarted=false;
+function syncHomeLine(){
+ if(syncState.familyId)return (syncState.familyName||db.settings.familyName||'Family')+' · '+
+  (syncState.pending?'sync pending':syncState.lastSyncedAt?'synced '+new Date(syncState.lastSyncedAt).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):'sync on');
+ if(syncState.pendingJoinCode)return 'Invite code ready — tap to join';
+ return 'Share with family · one master admin'}
+function syncStatusText(){
+ if(syncStatusMsg)return syncStatusMsg;
+ if(!syncState.familyId)return fbUser?'Signed in as '+fbUser.email:'Not signed in. App works fully on this phone without sync.';
+ return (syncState.pending?'⏳ Sync pending — will upload when online/signed in':
+  syncState.lastSyncedAt?'✅ Synced '+new Date(syncState.lastSyncedAt).toLocaleString('en-IN'):'Sync on')+
+  (fbUser?' · '+fbUser.email:' · sign in to sync')}
+function syncCardHtml(){
+ const inFamily=!!syncState.familyId,isMaster=syncState.role==='master';
+ let body='';
+ if(!fbUser){
+  body=`<p>Share Family One with your family. Everyone installs the app and signs in with their <b>own Google account</b> (not the same account). Records added on any phone appear on all phones.</p>
+  <p>👑 <b>One master admin only</b> controls the family. Other members can view, add and edit — but <b>cannot delete anything</b>. Only the master admin can delete.</p>
+  ${syncState.pendingJoinCode?`<p class="privacywarn">🎟️ Invite code <b>${esc(syncState.pendingJoinCode)}</b> ready. Sign in, then tap Join family.</p>`:''}
+  ${inFamily?`<p>Signed out. Family: <b>${esc(syncState.familyName||'Family')}</b> · You are ${isMaster?'👑 master admin':'member'}. Sign in to resume sync.</p>`:''}
+  <button type="button" class="primary" id="syncSignIn">Sign in with Google</button>
+  <p class="hint">No sign-in? No problem — the app still works fully on this phone with Drive backup.</p>`;
+ }else if(!inFamily){
+  body=`<p>Signed in as <b>${esc(fbUser.email||'')}</b></p>
+  <h3>Create your family (you become master admin)</h3>
+  <label>Family name</label><input id="syncFamilyName" maxlength="60" value="${esc(db.settings.familyName||'')}" placeholder="e.g. Seenu family">
+  <button type="button" class="primary" id="syncCreate">👑 Create family &amp; upload my data</button>
+  <h3>Or join a family</h3>
+  <label>Invite code from master admin</label>
+  <input id="syncJoinCode" maxlength="12" style="text-transform:uppercase" value="${esc(syncState.pendingJoinCode||'')}" placeholder="e.g. ABCD2345">
+  <button type="button" class="primary" id="syncJoin">Join family</button>
+  <p class="hint">Joining downloads the family records and merges with this phone — nothing on this phone is deleted.</p>
+  <button type="button" class="ghost" id="syncSignOut">Sign out</button>`;
+ }else{
+  const members=syncMembers.length?syncMembers.map(m=>`<div class="row"><span>${m.role==='master'?'👑':'👤'} ${esc(m.name||m.email||'Member')}<small>${esc(m.email||'')} · ${m.role==='master'?'Master admin':'Member — cannot delete'}</small></span>${isMaster&&m.role!=='master'?`<button type="button" class="smallbtn danger" data-remove-member="${esc(m.uid)}">Remove</button>`:''}</div>`).join('')
+   :'<p class="hint">Loading members…</p>';
+  body=`<p>Family: <b>${esc(syncState.familyName||db.settings.familyName||'Family')}</b><br>
+  You are ${isMaster?'👑 <b>master admin</b> — only you can delete':'<b>member</b> — you can view, add and edit, but cannot delete. Only the master admin can delete.'}</p>
+  <p id="syncStatus" role="status" aria-live="polite">${esc(syncStatusText())}</p>
+  ${syncState.inviteCode?`<label>Invite code — share with family</label>
+  <input id="syncInviteCode" readonly value="${esc(syncState.inviteCode)}">
+  <div class="syncbtnrow"><button type="button" class="ghost" id="syncCopyCode">Copy code</button>
+  <button type="button" class="ghost" id="syncCopyLink">Copy invite link</button>
+  <button type="button" class="ghost" id="syncShareInvite">↗ Share invite</button></div>
+  ${isMaster?'<button type="button" class="ghost" id="syncRegen">New invite code (old code stops)</button>':''}`:''}
+  <h3>Family members (${syncMembers.length||'…'})</h3>${members}
+  <button type="button" class="primary" id="syncNow">🔄 Sync now</button>
+  ${isMaster?'':'<button type="button" class="ghost" id="syncLeave">Leave family (data stays on this phone)</button>'}
+  <button type="button" class="ghost" id="syncSignOut">Sign out</button>`;
+ }
+ return `<div class="settingsbox" id="syncBox"><h3>🔄 Family Sync</h3>${body}
+ <p class="hint">📁 Photos/documents stay in Google Drive — only the record and Drive link sync. When a member uploads a photo, share that Drive file with the family/master admin so everyone can open it. The file stays in the uploader's Drive; only the master admin can delete the record.</p></div>`;
+}
+function setSyncStatus(t){syncStatusMsg=t||'';
+ const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusText()}
+async function loadFirebase(){
+ if(fb)return fb;
+ const base='https://www.gstatic.com/firebasejs/10.14.1/';
+ const [appM,authM,fsM]=await Promise.all([import(base+'firebase-app.js'),
+  import(base+'firebase-auth.js'),import(base+'firebase-firestore.js')]);
+ const app=appM.initializeApp(FIREBASE_CONFIG);
+ const auth=authM.getAuth(app);let fs;
+ try{fs=fsM.initializeFirestore(app,{localCache:fsM.persistentLocalCache(
+  {tabManager:fsM.persistentMultipleTabManager()})})}
+ catch(e){fs=fsM.getFirestore(app)}
+ fb={app,auth,fs,authM,fsM};return fb}
+function stopSyncListeners(){syncUnsubs.forEach(u=>{try{u()}catch{}});syncUnsubs=[];syncMembersSeen=false}
+async function initSync(){
+ if(syncInitStarted&&fb)return fb;syncInitStarted=true;
+ try{
+  const f=await loadFirebase();
+  try{await f.authM.getRedirectResult(f.auth)}catch(e){}
+  f.authM.onAuthStateChanged(f.auth,async user=>{
+   fbUser=user||null;
+   if(user){syncState.userEmail=user.email||'';syncState.userName=user.displayName||'';saveSyncState();
+    if(syncState.familyId)startSyncListeners();
+    else adoptMasterFamily().catch(()=>{})}
+   else stopSyncListeners();
+   if(screen==='settings'||screen==='home')render();
+  });
+  return f;
+ }catch(e){syncInitStarted=false;
+  setSyncStatus('Sync unavailable right now (offline?). App works on this phone; try Sync again when online.');
+  return null}}
+function initSyncIfNeeded(){
+ if(syncState.familyId||syncState.userEmail||syncState.pendingJoinCode)initSync()}
+async function adoptMasterFamily(){
+ // Master signing in on a new phone: find family where they are master.
+ if(!fb||!fbUser||syncState.familyId)return;
+ const f=fb,q=f.fsM.query(f.fsM.collection(f.fs,'families'),
+  f.fsM.where('masterUid','==',fbUser.uid));
+ const snap=await f.fsM.getDocs(q);
+ if(!snap.empty){const d=snap.docs[0],data=d.data();
+  syncState.familyId=d.id;syncState.role='master';syncState.familyName=data.name||'';
+  syncState.inviteCode=data.inviteCode||syncState.inviteCode;saveSyncState();
+  syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta();
+  startSyncListeners();toast('👑 Welcome back, master admin')}}
+async function syncSignIn(){
+ const f=await initSync();if(!f){toast('Sync unavailable — check internet');return}
+ setSyncStatus('Opening Google sign-in…');
+ try{await f.authM.signInWithPopup(f.auth,new f.authM.GoogleAuthProvider());
+  setSyncStatus('');toast('Signed in ✓')}
+ catch(e){
+  if(e&&(e.code==='auth/popup-blocked'||e.code==='auth/operation-not-supported-in-this-environment')){
+   setSyncStatus('Opening Google sign-in page…');
+   try{await f.authM.signInWithRedirect(f.auth,new f.authM.GoogleAuthProvider())}catch(e2){syncAuthError(e2)}}
+  else if(e&&e.code==='auth/popup-closed-by-user')setSyncStatus('Sign-in cancelled. Tap Sign in with Google to try again.');
+  else syncAuthError(e)}
+ if(screen==='settings')render()}
+function syncAuthError(e){
+ const code=e&&e.code||'';
+ if(code==='auth/unauthorized-domain')
+  setSyncStatus('⚠️ This site is not yet allowed in Firebase. Master admin: Firebase Console → Authentication → Settings → Authorized domains → add seenukaniappan.github.io');
+ else setSyncStatus('Sign-in failed ('+(code||'error')+'). Check internet and try again.')}
+async function syncSignOut(){
+ stopSyncListeners();
+ if(fb)try{await fb.authM.signOut(fb.auth)}catch(e){}
+ fbUser=null;setSyncStatus('');toast('Signed out — data stays on this phone');render()}
+async function syncCreateFamily(){
+ const f=await initSync();if(!f||!fbUser){toast('Sign in first');return}
+ const name=(document.getElementById('syncFamilyName')?.value||'').trim()||db.settings.familyName||'My family';
+ setSyncStatus('Creating family…');
+ try{
+  const famRef=f.fsM.doc(f.fsM.collection(f.fs,'families'));
+  const code=makeInviteCode();
+  await f.fsM.setDoc(famRef,{name,masterUid:fbUser.uid,masterEmail:fbUser.email||'',
+   inviteCode:code,createdAt:Date.now()});
+  await f.fsM.setDoc(f.fsM.doc(f.fs,'families',famRef.id,'members',fbUser.uid),
+   {email:fbUser.email||'',name:fbUser.displayName||'',role:'master',joinedAt:Date.now()});
+  await f.fsM.setDoc(f.fsM.doc(f.fs,'invites',code),
+   {familyId:famRef.id,familyName:name,createdBy:fbUser.uid,active:true,createdAt:Date.now()});
+  syncState.familyId=famRef.id;syncState.role='master';syncState.inviteCode=code;
+  syncState.familyName=name;syncState.pendingJoinCode='';saveSyncState();
+  syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta();
+  if(!db.settings.familyName){db.settings.familyName=name;saveLocal()}
+  setSyncStatus('');startSyncListeners();
+  await uploadLocalChanges(true);
+  toast('👑 Family created — share invite code '+code);render();
+ }catch(e){syncWriteError(e,'create family')}}
+async function syncJoinFamily(){
+ const f=await initSync();if(!f||!fbUser){toast('Sign in first');return}
+ const code=(document.getElementById('syncJoinCode')?.value||syncState.pendingJoinCode||'')
+  .trim().toUpperCase();
+ if(!code){toast('Enter the invite code');return}
+ setSyncStatus('Joining family…');
+ try{
+  const invSnap=await f.fsM.getDoc(f.fsM.doc(f.fs,'invites',code));
+  if(!invSnap.exists()||invSnap.data().active!==true){
+   setSyncStatus('⚠️ Invite code not found or stopped. Check the code with master admin.');return}
+  const inv=invSnap.data(),familyId=inv.familyId;
+  const memRef=f.fsM.doc(f.fs,'families',familyId,'members',fbUser.uid);
+  const memSnap=await f.fsM.getDoc(memRef);
+  let role='member';
+  if(memSnap.exists())role=memSnap.data().role||'member';
+  else await f.fsM.setDoc(memRef,{email:fbUser.email||'',name:fbUser.displayName||'',
+   role:'member',inviteCode:code,joinedAt:Date.now()});
+  if(syncState.familyId!==familyId){syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta()}
+  syncState.familyId=familyId;syncState.role=role;syncState.inviteCode=code;
+  syncState.familyName=inv.familyName||'';syncState.pendingJoinCode='';saveSyncState();
+  syncJoinMerge=true;setSyncStatus('');startSyncListeners();
+  toast('✅ Joined family — syncing records');render();
+ }catch(e){syncWriteError(e,'join family')}}
+function syncWriteError(e,what){
+ const code=e&&e.code||'';
+ if(code==='permission-denied')
+  setSyncStatus('⚠️ Permission denied to '+what+'. Master admin must publish Firestore rules (Firebase Console → Firestore → Rules) and add seenukaniappan.github.io to Authentication authorized domains.');
+ else setSyncStatus('Could not '+what+' ('+(code||'error')+'). Check internet and try again.');
+ if(screen==='settings')render()}
+async function syncLeaveFamily(){
+ if(syncState.role==='master'){toast('Master admin cannot leave');return}
+ if(!confirm('Leave this family? Data stays on this phone, but will no longer sync.'))return;
+ try{if(fb&&fbUser)await fb.fsM.deleteDoc(fb.fsM.doc(fb.fs,'families',syncState.familyId,'members',fbUser.uid))}catch(e){}
+ stopSyncListeners();
+ syncState.familyId='';syncState.role='';syncState.inviteCode='';syncState.pending=false;saveSyncState();
+ syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta();syncMembers=[];
+ toast('Left family — data stays on this phone');render()}
+async function syncRemoveMember(uid){
+ if(syncState.role!=='master')return;
+ const m=syncMembers.find(x=>x.uid===uid);
+ if(!confirm('Remove '+(m?(m.name||m.email):'member')+' from family sync? Their phone data stays, but stops syncing.'))return;
+ try{await fb.fsM.deleteDoc(fb.fsM.doc(fb.fs,'families',syncState.familyId,'members',uid));
+  toast('Member removed ✓')}catch(e){syncWriteError(e,'remove member')}}
+async function syncRegenInvite(){
+ if(!fb||syncState.role!=='master')return;
+ try{const code=makeInviteCode(),old=syncState.inviteCode;
+  await fb.fsM.setDoc(fb.fsM.doc(fb.fs,'invites',code),
+   {familyId:syncState.familyId,familyName:syncState.familyName,createdBy:fbUser.uid,active:true,createdAt:Date.now()});
+  if(old)await fb.fsM.updateDoc(fb.fsM.doc(fb.fs,'invites',old),{active:false}).catch(()=>{});
+  await fb.fsM.updateDoc(fb.fsM.doc(fb.fs,'families',syncState.familyId),{inviteCode:code}).catch(()=>{});
+  syncState.inviteCode=code;saveSyncState();toast('New invite code '+code);render();
+ }catch(e){syncWriteError(e,'create invite code')}}
+function startSyncListeners(){
+ if(!fb||!fbUser||!syncState.familyId)return;
+ stopSyncListeners();syncFirstRecords=true;
+ const f=fb,fid=syncState.familyId;
+ syncUnsubs.push(f.fsM.onSnapshot(f.fsM.doc(f.fs,'families',fid),snap=>{
+  if(!snap.exists())return;syncFamily=snap.data();
+  if(syncFamily.name&&syncFamily.name!==syncState.familyName){
+   syncState.familyName=syncFamily.name;saveSyncState()}
+  if(syncFamily.name&&db.settings.familyName!==syncFamily.name){
+   db.settings.familyName=syncFamily.name;saveLocal();
+   if(document.getElementById('sheet').hidden)render()}
+ },e=>syncWriteError(e,'read family')));
+ syncUnsubs.push(f.fsM.onSnapshot(f.fsM.collection(f.fs,'families',fid,'members'),snap=>{
+  syncMembers=snap.docs.map(d=>({uid:d.id,...d.data()}));
+  const me=syncMembers.find(m=>m.uid===fbUser.uid);
+  if(me&&me.role!==syncState.role){syncState.role=me.role;saveSyncState()}
+  if(!me&&syncMembersSeen&&syncState.familyId===fid){
+   // Removed by master admin.
+   stopSyncListeners();syncState.familyId='';syncState.role='';syncState.pending=false;
+   saveSyncState();syncMembers=[];toast('Removed from family sync by master admin');render();return}
+  syncMembersSeen=true;
+  if(screen==='settings')render();
+ },e=>syncWriteError(e,'read members')));
+ syncUnsubs.push(f.fsM.onSnapshot(f.fsM.collection(f.fs,'families',fid,'records'),snap=>{
+  const docs=snap.docs.map(d=>({id:d.id,...d.data()}));
+  applyRemoteDocs(docs);
+  syncState.pending=snap.metadata.hasPendingWrites||syncState.pending&&syncBusy;
+  if(!snap.metadata.hasPendingWrites)syncState.lastSyncedAt=Date.now();
+  saveSyncState();
+  if(syncFirstRecords){syncFirstRecords=false;syncJoinMerge=false;
+   uploadLocalChanges(false).catch(()=>{})}
+  const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusText();
+ },e=>syncWriteError(e,'sync records')));
+}
+function localSyncRecords(){
+ const out={};
+ for(const col of SYNC_COLLECTIONS)for(const item of db[col]||[])
+  if(item&&item.id)out[col+'_'+item.id]={collection:col,data:clone(item)};
+ out['settings_family']={collection:'settings',data:{familyName:db.settings.familyName||''}};
+ return out}
+function applyRemoteDocs(docs){
+ let changed=false;
+ for(const r of docs){
+  if(!r||!r.id||!SYNC_COLLECTIONS.includes(r.collection)&&r.collection!=='settings')continue;
+  const key=r.id,stamp=+r.updatedAt||0;
+  if(r.deleted){
+   if(stamp>=(syncMeta.stamps[key]||0)){
+    if(r.collection!=='settings'){
+     const before=(db[r.collection]||[]).length;
+     db[r.collection]=(db[r.collection]||[]).filter(x=>x.id!==(r.data&&r.data.id));
+     if(db[r.collection].length!==before)changed=true}
+    syncMeta.stamps[key]=stamp;delete syncMeta.hashes[key];
+    delete syncMeta.data[key];syncMeta.cols[key]=r.collection}
+   continue}
+  if(!r.data||typeof r.data!=='object')continue;
+  const hash=syncHash(r.data);
+  if(r.collection==='settings'){
+   if(hash!==syncMeta.hashes[key]&&(syncJoinMerge||stamp>(syncMeta.stamps[key]||0))){
+    if(db.settings.familyName!==(r.data.familyName||'')){
+     db.settings.familyName=r.data.familyName||'';changed=true}
+    syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
+    syncMeta.data[key]=clone(r.data);syncMeta.cols[key]='settings'}
+   continue}
+  const list=db[r.collection]||(db[r.collection]=[]);
+  const idx=list.findIndex(x=>x.id===r.data.id);
+  if(idx<0){
+   if(stamp>=(syncMeta.stamps[key]||0)||syncJoinMerge){
+    list.push(clone(r.data));changed=true;
+    syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
+    syncMeta.data[key]=clone(r.data);syncMeta.cols[key]=r.collection}
+  }else{
+   const localHash=syncHash(list[idx]);
+   if(localHash===hash){
+    syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
+    syncMeta.data[key]=clone(r.data);syncMeta.cols[key]=r.collection}
+   else if(syncJoinMerge||stamp>(syncMeta.stamps[key]||0)){
+    list[idx]=clone(r.data);changed=true;
+    syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
+    syncMeta.data[key]=clone(r.data);syncMeta.cols[key]=r.collection}
+   else scheduleSyncUpload(); // local newer — push it up (last-write-wins)
+  }
+ }
+ saveSyncMeta();
+ if(changed){saveLocal();scheduleDriveAuto();
+  if(document.getElementById('sheet').hidden)render()}
+ return changed}
+async function uploadLocalChanges(force){
+ if(!fb||!fbUser||!syncState.familyId)return false;
+ if(syncBusy){syncQueued=true;return false}
+ syncBusy=true;
+ try{
+  const local=localSyncRecords(),now=Date.now(),writes=[];
+  for(const [key,rec] of Object.entries(local)){
+   if(rec.collection==='settings'&&syncState.role!=='master')continue;
+   const hash=syncHash(rec.data);
+   if(force||hash!==syncMeta.hashes[key]){
+    const stamp=Math.max(now,(syncMeta.stamps[key]||0)+1);
+    writes.push({key,rec,hash,stamp,deleted:false})}}
+  // Local deletions (record gone from this phone).
+  let restored=false;
+  for(const key of Object.keys(syncMeta.hashes)){
+   if(local[key])continue;
+   const col=syncMeta.cols[key];
+   if(!SYNC_COLLECTIONS.includes(col))continue;
+   if(syncState.role==='master'){
+    writes.push({key,rec:{collection:col,data:syncMeta.data[key]||{}},
+     hash:null,stamp:Math.max(now,(syncMeta.stamps[key]||0)+1),deleted:true})}
+   else if(syncMeta.data[key]&&syncMeta.data[key].id){
+    // Non-master deletion is blocked: put the record back.
+    if(!db[col].some(x=>x.id===syncMeta.data[key].id)){
+     db[col].push(clone(syncMeta.data[key]));restored=true}}}
+  if(restored){saveLocal();toast('🔒 Only master admin can delete — record restored');
+   if(document.getElementById('sheet').hidden)render()}
+  if(writes.length){
+   syncState.pending=true;saveSyncState();
+   for(let i=0;i<writes.length;i+=400){
+    const batch=fb.fsM.writeBatch(fb.fs);
+    for(const w of writes.slice(i,i+400))
+     batch.set(fb.fsM.doc(fb.fs,'families',syncState.familyId,'records',w.key),
+      {collection:w.rec.collection,data:w.rec.data,updatedAt:w.stamp,
+       updatedBy:fbUser.uid,deleted:w.deleted});
+    await batch.commit()}
+   for(const w of writes){
+    syncMeta.stamps[w.key]=w.stamp;syncMeta.cols[w.key]=w.rec.collection;
+    if(w.deleted){delete syncMeta.hashes[w.key];delete syncMeta.data[w.key]}
+    else{syncMeta.hashes[w.key]=w.hash;syncMeta.data[w.key]=clone(w.rec.data)}}
+   saveSyncMeta()}
+  syncState.pending=false;syncState.lastSyncedAt=Date.now();saveSyncState();
+  setSyncStatus('');
+  const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusText();
+  return true;
+ }catch(e){
+  syncState.pending=true;saveSyncState();syncWriteError(e,'sync records');return false;
+ }finally{syncBusy=false;
+  if(syncQueued){syncQueued=false;scheduleSyncUpload()}}}
+function scheduleSyncUpload(){
+ if(!syncState.familyId)return;
+ syncState.pending=true;saveSyncState();
+ clearTimeout(syncTimer);
+ syncTimer=setTimeout(()=>{if(fb&&fbUser)uploadLocalChanges(false);
+  else if(syncState.userEmail)initSync()},1200)}
+window.addEventListener('online',()=>{if(syncState.familyId&&syncState.pending){
+ if(fb&&fbUser)uploadLocalChanges(false);else initSync()}});
+function bindSyncUI(){
+ const on=(id,fn)=>{const el=document.getElementById(id);if(el)el.onclick=fn};
+ on('syncSignIn',()=>syncSignIn());
+ on('syncSignOut',()=>syncSignOut());
+ on('syncCreate',()=>syncCreateFamily());
+ on('syncJoin',()=>syncJoinFamily());
+ on('syncLeave',()=>syncLeaveFamily());
+ on('syncRegen',()=>syncRegenInvite());
+ on('syncNow',async()=>{setSyncStatus('Syncing…');
+  const f=await initSync();if(!f){toast('Sync unavailable — check internet');return}
+  if(!fbUser){toast('Sign in first');render();return}
+  if(syncState.familyId&&!syncUnsubs.length)startSyncListeners();
+  const ok=await uploadLocalChanges(false);
+  toast(ok?'Synced ✓':'Sync pending — will retry when online');render()});
+ on('syncCopyCode',async()=>{toast(await copyText(syncState.inviteCode)?'Invite code copied ✓':'Code: '+syncState.inviteCode)});
+ on('syncCopyLink',async()=>{toast(await copyText(inviteLink())?'Invite link copied ✓':'Link: '+inviteLink())});
+ on('syncShareInvite',async()=>{
+  const text='Join our family on Family One. Invite code: '+syncState.inviteCode;
+  if(navigator.share){try{await navigator.share({title:'Family One invite',text,url:inviteLink()});return}
+   catch(e){if(e&&e.name==='AbortError')return}}
+  toast(await copyText(text+'\n'+inviteLink())?'Invite copied — paste to share ✓':'Code: '+syncState.inviteCode)});
+ document.querySelectorAll('[data-remove-member]').forEach(b=>
+  b.onclick=()=>syncRemoveMember(b.dataset.removeMember));
+}
+window.FamilyOneSync={canDelete,guardDelete,makeInviteCode,inviteLink,stableStringify,
+ applyRemoteDocs,localSyncRecords,syncCardHtml,getState:()=>syncState,
+ getDb:()=>db,_setStateForTest:(patch)=>{Object.assign(syncState,patch);saveSyncState()}};
 const fmt=n=>(+n<0?'−₹':'₹')+Math.abs(Math.round(n)).toLocaleString('en-IN');
 const balCls=n=>+n>0?'pos':+n<0?'neg':'zero';
 const signedFmt=n=>(+n>0?'+':+n<0?'−':'')+fmt(Math.abs(n));
@@ -206,7 +608,7 @@ let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',d
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
-const actBtns=(kind,id)=>`<span class="rowactions"><button type="button" class="smallbtn acticon" data-edit-kind="${kind}" data-edit-id="${esc(id)}" aria-label="Edit" title="Edit">✏️</button><button type="button" class="smallbtn acticon danger" data-del-kind="${kind}" data-del-id="${esc(id)}" aria-label="Delete" title="Delete">🗑️</button></span>`;
+const actBtns=(kind,id)=>`<span class="rowactions"><button type="button" class="smallbtn acticon" data-edit-kind="${kind}" data-edit-id="${esc(id)}" aria-label="Edit" title="Edit">✏️</button>${canDelete()?`<button type="button" class="smallbtn acticon danger" data-del-kind="${kind}" data-del-id="${esc(id)}" aria-label="Delete" title="Delete">🗑️</button>`:''}</span>`;
 let toastTimer=null;function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2600)}
 function rows(list,fn,empty){return list.length?list.map(fn).join(''):`<div class="row empty">${empty||'Nothing yet — tap Add above'}</div>`}
 function render(){
@@ -241,12 +643,13 @@ function render(){
   <div class="cards">
   ${card('money','💰','Money',`<span class="${balCls(t.b)}">Balance ${signedFmt(t.b)}</span>`,`This month: <span class="pos">in +${fmt(mt.i)}</span> · <span class="neg">out −${fmt(mt.e)}</span>`)}
   ${card('family','👨‍👩‍👧‍👦','Family',db.people.length?db.people.map(x=>esc(x.name)).slice(0,4).join(' · '):'No members yet',db.people.length?`${db.people.length} members`:'Tap to add family')}
+  ${card('settings','🔄','Family Sync',esc(syncHomeLine()),syncState.familyId?(syncState.role==='master'?'👑 You are master admin':'Member · only master can delete'):'Tap to sign in / join family')}
   ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
   ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v16 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v17 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -337,7 +740,7 @@ function render(){
   +sec('reminders','🔔','Reminders',[...rel.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet')
   +sec('money','💰','Bills & money',rel.bills,b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay}${billPaid(b)?' · paid this month':' · not paid'}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No linked bills')
   +rows(rel.money,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}</small></span><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>${actBtns('money',m.id)}</div>`,'No linked money entries')}
- if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
+ if(screen==='settings'){h=syncCardHtml()+`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
  <button class="primary" id="saveSettings">Save settings</button>
@@ -386,9 +789,9 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v16</p></div>`}
+ <p class="footer">Family One v17</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Documents: the Drive file itself is never deleted by Family One.</p>`+
-  rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(t.kind)} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span><span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span></div>`,'Trash is empty ✓')}
+  (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(t.kind)} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
  document.getElementById('nav').innerHTML=
   `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
@@ -431,14 +834,14 @@ function render(){
  if(ss)ss.oninput=applySchoolFilter;
  if(schoolFilter!=='All')applySchoolFilter();
  document.querySelectorAll('[data-bill-paid]').forEach(b=>b.onclick=()=>toggleBillPaid(b.dataset.billPaid));
- document.querySelectorAll('[data-trash-restore]').forEach(b=>b.onclick=()=>{const t=db.trash.find(x=>x.id===b.dataset.trashRestore);
+ document.querySelectorAll('[data-trash-restore]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;const t=db.trash.find(x=>x.id===b.dataset.trashRestore);
   if(!t)return;db[t.kind].push(t.item);db.trash=db.trash.filter(x=>x.id!==t.id);save();render();toast('Restored ✓')});
- document.querySelectorAll('[data-trash-del]').forEach(b=>b.onclick=()=>{if(confirm('Delete forever? This cannot be undone.')){
+ document.querySelectorAll('[data-trash-del]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;if(confirm('Delete forever? This cannot be undone.')){
   db.trash=db.trash.filter(x=>x.id!==b.dataset.trashDel);save();render();toast('Deleted forever')}});
  const mcf=document.getElementById('moneyCatFilter');if(mcf)mcf.onchange=()=>{moneyCatFilter=mcf.value;render()};
  document.querySelectorAll('[data-mfilter]').forEach(b=>b.onclick=()=>{moneyFilter=b.dataset.mfilter;render()});
  document.querySelectorAll('[data-edit-kind]').forEach(b=>b.onclick=()=>openAdd(b.dataset.editKind,b.dataset.editId));
- document.querySelectorAll('[data-del-kind]').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('[data-del-kind]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;
   const kind=b.dataset.delKind,id=b.dataset.delId,item=(db[kind]||[]).find(x=>x.id===id);
   const label=kind==='docs'?'Delete this document record?'+(item&&item.driveFileId?' The file stays in your Google Drive.':'')
    :'Delete "'+(item?item.name:'this')+'"?';
@@ -483,15 +886,16 @@ save();render();toast('Settings saved ✓')};
  const da=document.getElementById('driveAuto');if(da)da.onchange=()=>{driveState.autoBackupEnabled=da.checked;saveDriveState();toast('Auto backup '+(da.checked?'ON':'OFF'));if(da.checked)scheduleDriveAuto();render()};
  const pks=document.getElementById('pickerKeySave');if(pks)pks.onclick=()=>{driveState.pickerApiKey=document.getElementById('pickerApiKey').value.trim();saveDriveState();toast(driveState.pickerApiKey?'Picker API key saved':'Picker API key cleared')};
  const dcs=document.getElementById('driveClientSave');if(dcs)dcs.onclick=()=>{driveState.clientId=document.getElementById('driveClientId').value.trim();driveTokenClient=null;driveTokenClientFor='';saveDriveState();prepareDrive();toast('Client ID saved')};
+ bindSyncUI();
 }
 function showUndo(tr){const el=document.getElementById('toast');el.innerHTML='Deleted — in Trash 30 days. <button type="button" id="undoBtn" class="undobtn">Undo</button>';
  el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,6000);
- document.getElementById('undoBtn').onclick=()=>{db[tr.kind].push(tr.item);db.trash=db.trash.filter(x=>x.id!==tr.id);
+ document.getElementById('undoBtn').onclick=()=>{if(!guardDelete())return;db[tr.kind].push(tr.item);db.trash=db.trash.filter(x=>x.id!==tr.id);
   save();el.hidden=true;render();toast('Restored ✓')}}
 function toggleBillPaid(id){const b=db.bills.find(x=>x.id===id);if(!b)return;const ym=localToday().slice(0,7);
  b.paidMonths=b.paidMonths||[];
  if(billPaid(b,ym)){b.paidMonths=b.paidMonths.filter(x=>x!==ym);
-  db.money=db.money.filter(m=>!(m.billId===b.id&&m.billMonth===ym));toast('Marked not paid')}
+  if(canDelete())db.money=db.money.filter(m=>!(m.billId===b.id&&m.billMonth===ym));toast(canDelete()?'Marked not paid':'Marked not paid — money entry kept, only master can delete it')}
  else{b.paidMonths.push(ym);
   if(confirm('Paid ✓ Add '+fmt(b.amount)+' expense entry in Money for '+b.name+'? Tap Cancel if you already added it — this avoids double counting.'))
    db.money.push({id:uid(),type:'expense',name:b.name,amount:+b.amount,date:localToday(),emi:/loan/i.test(b.category||''),dueDay:b.dueDay,billId:b.id,billMonth:ym});
@@ -1181,7 +1585,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings)delete data.settings.lock; // PIN never leaves this phone
- return{app:'Family One',version:16,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:17,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ');
@@ -1199,7 +1603,7 @@ function mergeBackup(raw){
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock; // never let a restore change this phone's PIN
   if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=16;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=17;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
@@ -1495,6 +1899,6 @@ function openImportDrive(){
 window.FamilyOneDocs={shareDoc,downloadDoc,openPrintDoc,docDownloadUrl,docDriveId};
 window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,backupPreview,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId,scheduleDriveAuto};
 
-saveLocal();render();appReady=true;checkNotifications();armAutoLock();if(db.settings.lock)lockApp();
+saveLocal();render();appReady=true;initSyncIfNeeded();checkNotifications();armAutoLock();if(db.settings.lock)lockApp();
 if(driveState.connected&&driveState.pendingSync)scheduleDriveAuto(); // retry pending backup on open
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

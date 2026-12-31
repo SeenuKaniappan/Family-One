@@ -1,7 +1,7 @@
-# Family One v16
+# Family One v17
 
 Design A dark teal/gold. Family first. Android + iPhone.
-Live: https://seenukaniappan.github.io/Family-One/?v=16
+Live: https://seenukaniappan.github.io/Family-One/?v=17
 
 Installable PWA (offline, home-screen install). Data stays on the phone
 (localStorage) plus optional Google Drive backup of everything
@@ -34,3 +34,23 @@ Reminders), upload .xlsx/.csv, check preview, Execute Import. Merge only,
 duplicates skipped, EXAMPLE rows skipped, auto backup after import.
 Embedded Excel images are not extracted — use the Image / Document Link
 (Google Drive) column or upload the image in the app after import.
+
+## Family Sync (v17)
+Settings/Home → Family Sync (Firebase Spark free project family-one-seenu,
+Firestore asia-south1). Share the app link; each family member signs in
+with their OWN Google account and joins with the invite code/link.
+One master admin only (whoever creates the family): members can
+view/add/edit on any phone and it syncs to all, but members can NEVER
+delete — delete buttons hidden, delete functions blocked, and Firestore
+rules (firestore.rules) reject member tombstones/deletes. Only the
+master can delete, restore from Trash, remove members, and rotate the
+invite code. Sync is additive: app works fully offline/local signed out;
+local data + Drive auto-backup unchanged; joining merges, never deletes
+local data; conflict = last-write-wins; master deletes propagate as
+tombstones. Photos/documents stay in Google Drive — the record + Drive
+link sync; the uploader must share the Drive file with family/master so
+others can open it (file stays in uploader's Drive).
+
+Console setup still needed once: publish firestore.rules
+(Firebase Console → Firestore → Rules) and add seenukaniappan.github.io
+to Authentication → Settings → Authorized domains.
