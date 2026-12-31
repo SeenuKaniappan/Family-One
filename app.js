@@ -1,6 +1,7 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
+// v26: face/biometric unlock (WebAuthn Face ID/Touch ID + Android BiometricPrompt), PIN fallback.
 // v25: compact auto-rotating reminder slides on Home (4 sec, swipe/touch-pause).
 // v24: section Drive folders (Family One/<Section>), section uploads go there;
 // deleting in app NEVER deletes Drive file/folder. v23: document-type auto-routing on import. v22: dynamic/custom sections. Empty sections for the document types found in
@@ -43,7 +44,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:25,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:26,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -64,7 +65,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=25;
+db.version=26;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -154,7 +155,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v25';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v26';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -984,7 +985,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v25 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v26 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1129,6 +1130,11 @@ function render(){
  <label>Auto-lock after</label><select id="lockMins">${[1,5,15,30].map(m=>`<option value="${m}" ${(db.settings.lock?.mins||5)===m?'selected':''}>${m} minute${m>1?'s':''} of no use</option>`).join('')}<option value="0" ${db.settings.lock&&db.settings.lock.mins===0?'selected':''}>Only on open / manual Lock</option></select>
  <button type="button" class="primary" id="lockSave">${db.settings.lock?'Change PIN':'Set PIN lock'}</button>
  ${db.settings.lock?'<button type="button" class="ghost" id="lockNow">🔒 Lock now</button><button type="button" class="ghost" id="lockOff">Turn off PIN lock</button>':''}
+ <div class="biobox"><h4>😀 Face unlock / fingerprint</h4>
+ <p id="bioStatus" role="status" aria-live="polite">${biometricStatusText()}</p>
+ ${db.settings.biometric?.enabled?'<button type="button" class="primary" id="bioTest">Test face unlock</button><button type="button" class="ghost" id="bioOff">Turn off face unlock</button>'
+ :'<button type="button" class="primary" id="bioOn">Enable face unlock</button>'}
+ <p class="hint">Uses Face ID / Touch ID on iPhone, or fingerprint/face on Android. Your PIN always works as backup. Face unlock is only for this phone — it is never backed up or synced, and turning off the PIN turns it off too.</p></div>
  <p>Remember your PIN. If you forget it, your data and Google Drive backup are still safe, but this phone copy stays locked — restore the backup on another phone/browser. PIN is stored only as a salted hash, never as plain text.</p></div>
  <div class="settingsbox"><h3>🗑️ Trash</h3><p>${db.trash.length} deleted item${db.trash.length===1?'':'s'} kept for 30 days. Restore anything deleted by mistake.</p>
  <button type="button" class="ghost" data-go="trash">Open Trash</button></div>
@@ -1147,7 +1153,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v25</p></div>`}
+ <p class="footer">Family One v26</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1263,8 +1269,13 @@ save();render();toast('Settings saved ✓')};
  const me=document.getElementById('masterExecute');if(me)me.onclick=executeMasterImport;
  const ls=document.getElementById('lockSave');if(ls)ls.onclick=()=>setPinLock();
  const ln=document.getElementById('lockNow');if(ln)ln.onclick=()=>lockApp();
+ const bon=document.getElementById('bioOn');if(bon)bon.onclick=()=>enableBiometric();
+ const boff=document.getElementById('bioOff');if(boff)boff.onclick=()=>disableBiometric();
+ const bt=document.getElementById('bioTest');if(bt)bt.onclick=async()=>{const r=await biometricAuthenticate();
+  toast(r.ok?'Face unlock works ✓':('Face unlock: '+r.error));refreshBioStatus()};
+ refreshBioStatus();
  const lo=document.getElementById('lockOff');if(lo)lo.onclick=async()=>{const pin=prompt('Enter current PIN to turn off lock');if(pin===null)return;
-  if(await verifyPin(pin)){delete db.settings.lock;saveLocal();render();toast('PIN lock off')}else toast('Wrong PIN')};
+  if(await verifyPin(pin)){delete db.settings.lock;delete db.settings.biometric;saveLocal();render();toast('PIN lock off (face unlock off too)')}else toast('Wrong PIN')};
  prepareDrive();
  const dc=document.getElementById('driveConnect');if(dc)dc.onclick=ev=>backupAllToDrive(ev.currentTarget);
  const dbn=document.getElementById('driveBackupNow');if(dbn)dbn.onclick=ev=>backupAllToDrive(ev.currentTarget);
@@ -1325,15 +1336,104 @@ function armAutoLock(){clearTimeout(lockTimer);const mins=db.settings.lock?.mins
 ['pointerdown','keydown'].forEach(ev=>document.addEventListener(ev,()=>{if(!document.getElementById('lockOverlay'))armAutoLock()},{passive:true}));
 function lockApp(){if(!db.settings.lock||document.getElementById('lockOverlay'))return;
  const o=document.createElement('div');o.id='lockOverlay';
+ const bio=db.settings.biometric?.enabled;
  o.innerHTML=`<div class="lockbox"><div class="lockicon">🏠🔒</div><h2>Family One locked</h2>
- <p>Enter your PIN to open.</p><input id="unlockPin" type="password" inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="current-password">
- <button type="button" class="primary" id="unlockBtn">Unlock</button><p id="lockMsg" class="hint"></p>
+ ${bio?'<button type="button" class="primary" id="bioUnlockBtn">😀 Unlock with Face ID / fingerprint</button>':''}
+ <p>${bio?'Or enter your PIN to open.':'Enter your PIN to open.'}</p><input id="unlockPin" type="password" inputmode="numeric" maxlength="8" placeholder="••••" autocomplete="current-password">
+ <button type="button" class="primary" id="unlockBtn">Unlock with PIN</button><p id="lockMsg" class="hint"></p>
  <p class="hint">Forgot PIN? Your data and Google Drive backup are safe. Restore the backup on another phone/browser to access your records.</p></div>`;
  document.body.appendChild(o);const input=document.getElementById('unlockPin');setTimeout(()=>input.focus(),50);
  const tryUnlock=async()=>{if(await verifyPin(input.value.trim())){o.remove();armAutoLock();toast('Unlocked ✓')}
   else{document.getElementById('lockMsg').textContent='Wrong PIN — try again.';input.value='';input.focus()}};
  document.getElementById('unlockBtn').onclick=tryUnlock;
- input.addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()})}
+ input.addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()});
+ if(bio){const bb=document.getElementById('bioUnlockBtn');
+  const tryBio=async()=>{const r=await biometricAuthenticate();
+   if(r.ok){o.remove();armAutoLock();toast('Unlocked ✓')}
+   else{const m=document.getElementById('lockMsg');if(m)m.textContent='Face unlock: '+r.error+' — use your PIN.'}};
+  bb.onclick=tryBio;setTimeout(tryBio,350)}}
+// ---- v26 Face unlock / fingerprint (PIN always stays as fallback) ----
+// iPhone Safari / web: WebAuthn platform authenticator (Face ID/Touch ID).
+// Android APK: native BiometricPrompt via window.AndroidBiometric bridge.
+// This is a local unlock gate on this phone only: no server verification,
+// credential id never leaves the phone (excluded from backup and sync).
+const b64uEnc=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+const b64uDec=str=>{str=String(str).replaceAll('-','+').replaceAll('_','/');while(str.length%4)str+='=';
+ return Uint8Array.from(atob(str),c=>c.charCodeAt(0))};
+const randBytes=n=>crypto.getRandomValues(new Uint8Array(n));
+function androidBio(){return window.AndroidBiometric||null}
+function biometricStatusText(){
+ if(db.settings.biometric?.enabled)return 'Face unlock is ON for this phone. It is asked on open / Lock now; PIN works anytime.';
+ if(androidBio()){try{const a=androidBio().isAvailable();
+   return a==='yes'?'Fingerprint/face unlock is available on this Android phone. Set a PIN first, then enable it.'
+    :'Fingerprint/face unlock not available here: '+a+'. PIN lock still works.'}catch(e){return 'Biometric check failed: '+e.message}}
+ if(!window.isSecureContext)return 'Face unlock needs a secure (https) page. PIN lock still works.';
+ if(!window.PublicKeyCredential||!navigator.credentials)return 'Face ID / Touch ID (WebAuthn) is not supported in this browser. On iPhone use Safari; PIN lock still works.';
+ return 'Face ID / Touch ID can be enabled on this device. Set a PIN first, then enable it.'}
+async function refreshBioStatus(){const el=document.getElementById('bioStatus');if(!el)return;
+ el.textContent=biometricStatusText();
+ if(!androidBio()&&window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable
+    &&!db.settings.biometric?.enabled){
+  try{const ok=await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+   if(!ok)el.textContent='No Face ID / Touch ID / fingerprint is set up on this device, or this browser cannot use it. Set it up in phone Settings first; PIN lock still works.'}catch{}}}
+function bioError(e){const n=e?.name||'';
+ if(n==='NotAllowedError')return 'cancelled or not allowed — tap the button and try again';
+ if(n==='NotSupportedError')return 'not supported on this device/browser';
+ if(n==='InvalidStateError')return 'already registered on this device';
+ if(n==='SecurityError')return 'security error — open the app from its normal https address';
+ return (e?.message||String(e))}
+async function enableBiometric(){
+ if(!db.settings.lock)return toast('Set a PIN first — face unlock needs PIN as backup');
+ if(androidBio()){
+  const a=(()=>{try{return androidBio().isAvailable()}catch(e){return e.message}})();
+  if(a!=='yes')return toast('Face unlock not available: '+a);
+  const r=await biometricAuthenticate();
+  if(!r.ok)return toast('Face unlock not enabled: '+r.error);
+  db.settings.biometric={enabled:true,method:'android',enabledAt:Date.now()};
+  saveLocal();render();toast('Face unlock ON ✓');return}
+ if(!window.isSecureContext)return toast('Face unlock needs https page');
+ if(!window.PublicKeyCredential||!navigator.credentials)
+  return toast('Face ID/Touch ID not supported in this browser — use Safari on iPhone');
+ try{
+  if(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable
+     &&!await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())
+   return toast('No Face ID/Touch ID set up on this device — set it up in phone Settings first');
+  const cred=await navigator.credentials.create({publicKey:{
+   challenge:randBytes(32),
+   rp:{name:'Family One',id:location.hostname},
+   user:{id:randBytes(16),name:'family-one',displayName:'Family One'},
+   pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+   authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},
+   timeout:60000,attestation:'none'}});
+  if(!cred)return toast('Face unlock not enabled — no credential created');
+  db.settings.biometric={enabled:true,method:'webauthn',credId:b64uEnc(cred.rawId),rpId:location.hostname,enabledAt:Date.now()};
+  saveLocal();render();toast('Face unlock ON ✓');
+ }catch(e){toast('Face unlock not enabled: '+bioError(e));refreshBioStatus()}}
+async function disableBiometric(){
+ const pin=prompt('Enter current PIN to turn off face unlock');if(pin===null)return;
+ if(!await verifyPin(pin))return toast('Wrong PIN');
+ delete db.settings.biometric;saveLocal();render();toast('Face unlock off')}
+function biometricAuthenticate(){return new Promise(async resolve=>{
+ const bio=db.settings.biometric||{};
+ if(androidBio()||bio.method==='android'){
+  if(!androidBio())return resolve({ok:false,error:'Android biometric bridge not found — update the app'});
+  let done=false;const finish=(ok,error)=>{if(!done){done=true;resolve({ok,error})}};
+  window.__androidBiometricResult=(ok,error)=>finish(!!ok,error||'cancelled');
+  setTimeout(()=>finish(false,'timed out — try again'),90000);
+  try{androidBio().authenticate()}catch(e){finish(false,e.message)}
+  return}
+ if(!window.PublicKeyCredential||!navigator.credentials)
+  return resolve({ok:false,error:'Face ID/Touch ID not supported in this browser'});
+ if(!bio.credId)return resolve({ok:false,error:'face unlock is not registered on this phone — enable it in Settings'});
+ try{
+  const cred=await navigator.credentials.get({publicKey:{
+   challenge:randBytes(32),timeout:60000,userVerification:'required',
+   rpId:bio.rpId||location.hostname,
+   allowCredentials:[{type:'public-key',id:b64uDec(bio.credId),transports:['internal']}]}});
+  resolve(cred?{ok:true}:{ok:false,error:'no credential returned'});
+ }catch(e){resolve({ok:false,error:bioError(e)})}
+})}
+
 function openAdd(kind,editId,prefill){
  const sheet=document.getElementById('sheet');
  const editing=editId?listForKind(kind).find(x=>x.id===editId):null;
@@ -1754,6 +1854,8 @@ document.getElementById('sheet').addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){
  const sh=document.getElementById('sheet');sh.hidden=true;document.body.classList.remove('sheetopen')}});
 document.getElementById('settingsBtn').onclick=()=>{screen='settings';render();scrollTo(0,0)};
+document.getElementById('lockBtn').onclick=()=>{if(db.settings.lock)lockApp();
+ else{screen='settings';render();scrollTo(0,0);toast('Set a PIN first, then tap 🔒 to lock anytime')}};
 
 // ---- Master Excel import (merge only, never deletes) ----
 let masterImport=null;
@@ -2176,8 +2278,8 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){const data=clone(db);if(data.settings)delete data.settings.lock; // PIN never leaves this phone
- return{app:'Family One',version:25,exportedAt:new Date().toISOString(),data}}
+function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
+ return{app:'Family One',version:26,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2193,9 +2295,10 @@ function mergeBackup(raw){
   if(!Array.isArray(db[k]))db[k]=[];
   const ids=new Set(db[k].map(x=>x&&x.id));
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
- if(incoming.settings&&typeof incoming.settings==='object'){const localLock=db.settings.lock;
+ if(incoming.settings&&typeof incoming.settings==='object'){const localLock=db.settings.lock,localBio=db.settings.biometric;
   db.settings={...db.settings,...incoming.settings};
-  if(localLock)db.settings.lock=localLock; // never let a restore change this phone's PIN
+  if(localLock)db.settings.lock=localLock;else delete db.settings.lock; // never let a restore change this phone's PIN
+  if(localBio)db.settings.biometric=localBio;else delete db.settings.biometric; // face unlock is this phone only
   if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
  if(Array.isArray(incoming.sections))for(const sec of incoming.sections)
   if(sec&&sec.id&&sec.name){const ex=sectionById(sec.id);
@@ -2208,7 +2311,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=25;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=26;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
