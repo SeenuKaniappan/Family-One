@@ -1,6 +1,16 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
+// v22: dynamic/custom sections. Empty sections for the document types found in
+// Seenu/Harini mail+Drive; any unknown Excel sheet also creates its own section.
+const DEFAULT_SECTIONS=[['vehicles','Vehicles','🚗'],['loans','Loans','🏦'],
+['property','Property','🏡'],['employment','Employment','💼'],['education','Education','🎓'],
+['insurance','Insurance','🛡️'],['bank','Bank','🏧'],['tax','Tax','📑'],
+['certificates','Certificates','🏅'],['identity-documents','Identity Documents','🪪']]
+ .map(x=>({id:x[0],name:x[1],icon:x[2],builtin:true}));
+const SECTION_ICONS={vehicle:'🚗',car:'🚗',bike:'🏍️',loan:'🏦',property:'🏡',house:'🏡',
+ employment:'💼',job:'💼',education:'🎓',insurance:'🛡️',bank:'🏧',tax:'📑',
+ certificate:'🏅',identity:'🪪',medical:'🏥',school:'🎒',travel:'✈️',pet:'🐾',gold:'🥇'};
 const OWNERS=['Family','Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Other'];
 const MEMBERS=['Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Family','Other'];
 // v19: iPhone sign-in fix — redirect result handled on every load, errors visible.
@@ -31,8 +41,9 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:21,settings:{familyName:''},money:[],people:[],
-docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[]});
+const emptyDb=()=>({version:22,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
+sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
 if(!db||typeof db!=='object'||Array.isArray(db))db=emptyDb();
@@ -44,7 +55,14 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=21;
+if(!Array.isArray(db.sections))db.sections=[];
+if(!db.custom||typeof db.custom!=='object'||Array.isArray(db.custom))db.custom={};
+if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
+ if(!db.sections.some(x=>x&&x.id===d.id))db.sections.push(clone(d));
+ db.settings.sectionsV22=true}
+db.sections=db.sections.filter(x=>x&&x.id&&x.name);
+for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
+db.version=22;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -57,8 +75,26 @@ const save=()=>{saveLocal();scheduleDriveAuto();scheduleSyncUpload();
 // but can NEVER delete — enforced in UI, in delete guards, and in Firestore rules.
 // Photos/documents stay in Google Drive (links sync; the file stays in the
 // uploader's Drive and must be shared with family/master to open).
+function sectionSlug(name){return String(name||'').toLowerCase().replace(/[^a-z0-9]+/g,'-')
+ .replace(/^-+|-+$/g,'').slice(0,40)||'section'}
+function sectionIconGuess(name){const n=String(name||'').toLowerCase();
+ for(const k of Object.keys(SECTION_ICONS))if(n.includes(k))return SECTION_ICONS[k];return'📂'}
+function sectionById(id){return (db.sections||[]).find(x=>x.id===id)||null}
+function customList(id){if(!Array.isArray(db.custom[id]))db.custom[id]=[];return db.custom[id]}
+function listForKind(kind){if(String(kind).startsWith('custom:'))return customList(kind.slice(7));
+ if(!Array.isArray(db[kind]))db[kind]=[];return db[kind]}
+function kindLabel(kind){if(String(kind).startsWith('custom:')){
+  const sec=sectionById(kind.slice(7));return sec?sec.name:'Custom section'}return kind}
+function ensureSection(name,icon){const clean=String(name||'').trim().slice(0,40);if(!clean)return null;
+ let sec=db.sections.find(x=>x.name.toLowerCase()===clean.toLowerCase());
+ if(sec)return{sec,created:false};
+ let id=sectionSlug(clean),base=id,n=2;
+ while(sectionById(id))id=base+'-'+(n++);
+ sec={id,name:clean,icon:icon||sectionIconGuess(clean),createdAt:Date.now()};
+ db.sections.push(sec);db.custom[id]=[];return{sec,created:true}}
+function customRecordCount(){return Object.values(db.custom||{}).reduce((a,l)=>a+(Array.isArray(l)?l.length:0),0)}
 const SYNC_KEY='familyOneSyncV1',SYNC_META_KEY='familyOneSyncMetaV1';
-const SYNC_COLLECTIONS=['people','docs','medical','school','homework','money','bills','reminders'];
+const SYNC_COLLECTIONS=['people','docs','medical','school','homework','money','bills','reminders','sections','custom'];
 const FIREBASE_CONFIG={apiKey:'AIzaSyBlzGkgmxHPPrbsHdEIbSQt2UJo4qHwB0I',
  authDomain:'family-one-seenu.firebaseapp.com',projectId:'family-one-seenu',
  storageBucket:'family-one-seenu.firebasestorage.app',messagingSenderId:'924187629946',
@@ -116,7 +152,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v21';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v22';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -442,8 +478,13 @@ function startSyncListeners(){
 }
 function localSyncRecords(){
  const out={};
- for(const col of SYNC_COLLECTIONS)for(const item of db[col]||[])
-  if(item&&item.id)out[col+'_'+item.id]={collection:col,data:clone(item)};
+ for(const col of SYNC_COLLECTIONS){if(col==='sections'||col==='custom')continue;
+  for(const item of db[col]||[])
+   if(item&&item.id)out[col+'_'+item.id]={collection:col,data:clone(item)}}
+ for(const sec of db.sections||[])if(sec&&sec.id)
+  out['sections_'+sec.id]={collection:'sections',data:clone(sec)};
+ for(const sec of db.sections||[])for(const item of db.custom[sec.id]||[])
+  if(item&&item.id)out['custom_'+item.id]={collection:'custom',data:{...clone(item),sectionId:sec.id}};
  out['settings_family']={collection:'settings',data:{familyName:db.settings.familyName||''}};
  return out}
 function applyRemoteDocs(docs){
@@ -453,7 +494,16 @@ function applyRemoteDocs(docs){
   const key=r.id,stamp=+r.updatedAt||0;
   if(r.deleted){
    if(stamp>=(syncMeta.stamps[key]||0)){
-    if(r.collection!=='settings'){
+    if(r.collection==='sections'){
+     const before=db.sections.length;
+     db.sections=db.sections.filter(x=>x.id!==(r.data&&r.data.id));
+     if(db.sections.length!==before)changed=true}
+    else if(r.collection==='custom'){
+     const sid=(r.data&&r.data.sectionId)||'';
+     if(Array.isArray(db.custom[sid])){const before=db.custom[sid].length;
+      db.custom[sid]=db.custom[sid].filter(x=>x.id!==(r.data&&r.data.id));
+      if(db.custom[sid].length!==before)changed=true}}
+    else if(r.collection!=='settings'){
      const before=(db[r.collection]||[]).length;
      db[r.collection]=(db[r.collection]||[]).filter(x=>x.id!==(r.data&&r.data.id));
      if(db[r.collection].length!==before)changed=true}
@@ -468,6 +518,20 @@ function applyRemoteDocs(docs){
      db.settings.familyName=r.data.familyName||'';changed=true}
     syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
     syncMeta.data[key]=clone(r.data);syncMeta.cols[key]='settings'}
+   continue}
+  if(r.collection==='sections'||r.collection==='custom'){
+   const isNewer=syncJoinMerge||stamp>(syncMeta.stamps[key]||0);
+   if(isNewer){
+    if(r.collection==='sections'){const i=db.sections.findIndex(x=>x.id===r.data.id);
+     if(i<0)db.sections.push(clone(r.data));else db.sections[i]=clone(r.data);
+     if(!Array.isArray(db.custom[r.data.id]))db.custom[r.data.id]=[]}
+    else{const sid=r.data.sectionId||'custom';
+     if(!sectionById(sid))db.sections.push({id:sid,name:sid,icon:'📂',createdAt:Date.now()});
+     const l=customList(sid),i=l.findIndex(x=>x.id===r.data.id);
+     if(i<0)l.push(clone(r.data));else l[i]=clone(r.data)}
+    changed=true;syncMeta.hashes[key]=hash;
+    syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
+    syncMeta.data[key]=clone(r.data);syncMeta.cols[key]=r.collection}
    continue}
   const list=db[r.collection]||(db[r.collection]=[]);
   const idx=list.findIndex(x=>x.id===r.data.id);
@@ -515,7 +579,11 @@ async function uploadLocalChanges(force){
      hash:null,stamp:Math.max(now,(syncMeta.stamps[key]||0)+1),deleted:true})}
    else if(syncMeta.data[key]&&syncMeta.data[key].id){
     // Non-master deletion is blocked: put the record back.
-    if(!db[col].some(x=>x.id===syncMeta.data[key].id)){
+    if(col==='sections'){if(!sectionById(syncMeta.data[key].id)){
+      db.sections.push(clone(syncMeta.data[key]));restored=true}}
+    else if(col==='custom'){const l=customList(syncMeta.data[key].sectionId||'custom');
+     if(!l.some(x=>x.id===syncMeta.data[key].id)){l.push(clone(syncMeta.data[key]));restored=true}}
+    else if(!db[col].some(x=>x.id===syncMeta.data[key].id)){
      db[col].push(clone(syncMeta.data[key]));restored=true}}}
   if(restored){saveLocal();toast('🔒 Only master admin can delete — record restored');
    if(document.getElementById('sheet').hidden)render()}
@@ -574,7 +642,7 @@ function bindSyncUI(){
  document.querySelectorAll('[data-remove-member]').forEach(b=>
   b.onclick=()=>syncRemoveMember(b.dataset.removeMember));
 }
-window.FamilyOneSync={canDelete,guardDelete,makeInviteCode,inviteLink,stableStringify,
+window.FamilyOneSync={canDelete,guardDelete,makeInviteCode,inviteLink,stableStringify,buildMasterImport,executeMasterImport,ensureSection,sectionById,customList,listForKind,openAddSection,getMasterImport:()=>masterImport,_setMasterImportForTest:v=>{masterImport=v},
  applyRemoteDocs,localSyncRecords,syncCardHtml,getState:()=>syncState,isIOSorSafari,
  syncAuthError,setSyncStatus,getFbUser:()=>fbUser,
  _setFbUserForTest:u=>{fbUser=u;syncAuthChecking=false;syncAuthBusy=false},
@@ -683,7 +751,10 @@ function relatedFor(person){
   homework:byField(db.homework,['child','member']),
   reminders:byField(db.reminders,['assignee','member']),
   bills:db.bills.filter(b=>personMatches(person,b.owner)||personMatches(person,b.member)||textMatchesPerson(person,b.name,b.category)),
-  money:db.money.filter(m=>personMatches(person,m.owner)||personMatches(person,m.member)||personMatches(person,m.person)||textMatchesPerson(person,m.name,m.category))}}
+  money:db.money.filter(m=>personMatches(person,m.owner)||personMatches(person,m.member)||personMatches(person,m.person)||textMatchesPerson(person,m.name,m.category)),
+  custom:(db.sections||[]).map(sec=>({sec,records:customList(sec.id)
+   .filter(x=>personMatches(person,x.owner)||personMatches(person,x.member))}))
+   .filter(g=>g.records.length)}}
 const backupHomeText=()=>{if(driveState.pendingSync)return['☁️ Backup pending','Tap to back up now — your latest changes are not in Drive yet'];
  if(!driveState.connected)return['☁️ Not backed up','Tap to connect Google Drive — data is only on this phone'];
  if(driveState.lastSyncedAt&&new Date(driveState.lastSyncedAt).toDateString()===new Date().toDateString())
@@ -735,7 +806,9 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
-let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All';
+let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All',selectedSectionId=null,customOwnerFilter='All';
+const customSub=x=>[x.owner?'👤 '+x.owner:'',x.date?fmtDate(x.date):'',
+ expiryInfo(x)?.label||'',+x.amount?fmt(x.amount):'',x.note||''].filter(Boolean).join(' · ');
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
@@ -743,7 +816,7 @@ const actBtns=(kind,id)=>`<span class="rowactions"><button type="button" class="
 let toastTimer=null;function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2600)}
 function rows(list,fn,empty){return list.length?list.map(fn).join(''):`<div class="row empty">${empty||'Nothing yet — tap Add above'}</div>`}
 function render(){
- document.getElementById('subtitle').textContent=screens.find(s=>s[0]===screen)[2];
+ document.getElementById('subtitle').textContent=screen==='custom'?(sectionById(selectedSectionId)?.name||'Section'):(screens.find(s=>s[0]===screen)||['','','Home'])[2];
  const t=totals(),app=document.getElementById('app');let h='';
  if(screen==='home'){
   const emi=db.money.filter(m=>m.emi),emiTotal=emi.reduce((a,m)=>a+ +m.amount,0);
@@ -779,8 +852,11 @@ function render(){
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
   ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
+  ${(db.sections||[]).map(sec=>{const l=customList(sec.id);
+   return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}</small><em>Open ›</em></button>`}).join('')}
+  <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v21 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v22 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -870,7 +946,23 @@ function render(){
   +sec('homework','📚','Homework',[...rel.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),x=>`<div class="row ${x.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(x.id)}"><span>${x.done?'✅':'📚'} ${esc(x.task||x.name)}<small>${esc(hwSub(x))}</small></span><em>${x.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(x)?`<a class="smallbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',x.id)}</span></div>`,'No homework yet'):'')
   +sec('reminders','🔔','Reminders',[...rel.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet')
   +sec('money','💰','Bills & money',rel.bills,b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay}${billPaid(b)?' · paid this month':' · not paid'}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No linked bills')
-  +rows(rel.money,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}</small></span><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>${actBtns('money',m.id)}</div>`,'No linked money entries')}
+  +rows(rel.money,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}</small></span><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>${actBtns('money',m.id)}</div>`,'No linked money entries')
+  +(rel.custom||[]).map(g=>sec('custom-'+g.sec.id,g.sec.icon||'📂',g.sec.name,g.records,
+    x=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="custom:${esc(g.sec.id)}" data-edit-id="${esc(x.id)}"><span>${esc(g.sec.icon||'📂')} ${esc(x.name)}<small>${esc(customSub(x)||'Saved record')}</small></span><em>›</em></button><span class="docactions">${docLink(x)?`<a class="docbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('custom:'+g.sec.id,x.id)}</span></div>`,'')).join('')}
+ if(screen==='custom'){const sec=sectionById(selectedSectionId);
+  if(!sec){screen='home';return render()}
+  const list=customList(sec.id),owners=[...new Set(list.map(x=>x.owner||'Family'))];
+  h=`<button type="button" class="ghost backbtn" data-go="home">‹ Back to Home</button>
+  <div class="hero"><small>${esc(sec.icon||'📂')} Section</small><b>${esc(sec.name)}</b>
+  <span>${list.length} record${list.length===1?'':'s'} · tap a record to edit</span></div>
+  <button class="primary" data-add="custom:${esc(sec.id)}">+ Add to ${esc(sec.name)}</button>
+  ${owners.length>1?`<div class="chips wrapchips">${['All',...owners].map(o=>`<button type="button" class="chip ${customOwnerFilter===o?'on':''}" data-custom-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
+  ${list.length>1?`<input id="customSearch" type="search" placeholder="🔍 Search ${esc(sec.name)}…" aria-label="Search section">`:''}
+  <div id="customList">`+
+  rows(list,x=>`<div class="row docrow" data-owner="${esc(x.owner||'Family')}" data-search="${esc(((x.name||'')+' '+(x.owner||'')+' '+(x.note||'')+' '+(x.date||'')+' '+(x.expiryDate||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="custom:${esc(sec.id)}" data-edit-id="${esc(x.id)}"><span>${esc(sec.icon||'📂')} ${esc(x.name)}<small>${esc(customSub(x)||'Saved record')}</small></span><em>›</em></button><span class="docactions">${docLink(x)?`<a class="docbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('custom:'+sec.id,x.id)}</span></div>`,
+   'No records in '+esc(sec.name)+' yet — tap Add above')+
+  `<div class="row empty" id="customNoMatch" hidden>No record matches your search.</div></div>
+  ${!list.length&&canDelete()?`<button type="button" class="ghost" data-del-section="${esc(sec.id)}">🗑️ Delete this empty section</button>`:''}`}
  if(screen==='settings'){h=syncCardHtml()+`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
@@ -906,7 +998,7 @@ function render(){
  <div class="settingsbox"><h3>🗑️ Trash</h3><p>${db.trash.length} deleted item${db.trash.length===1?'':'s'} kept for 30 days. Restore anything deleted by mistake.</p>
  <button type="button" class="ghost" data-go="trash">Open Trash</button></div>
  <div class="settingsbox"><h3>📊 Master Excel import</h3>
- <p>Download the master Excel sheet, fill all details, upload it here, check preview, then tap Execute Import. Import merges only — existing data is never deleted, duplicates are skipped, and auto backup runs after import.</p>
+ <p>Download the master Excel sheet, fill all details, upload it here, check preview, then tap Execute Import. Any extra sheet (e.g. Vehicles, Loans, Property) automatically creates that section in the app and imports its rows (Name / Owner / Date / Expiry / Link / Note). Import merges only — existing data is never deleted, duplicates are skipped, and auto backup runs after import.</p>
  <p class="hint">Images: embedded Excel images are not extracted. Paste a Google Drive image/document link in the Image / Document Link column, or upload the image in the app after import.</p>
  <button type="button" class="primary" id="masterTemplate">⬇ Download Master Excel Template</button>
  <label>Upload filled Excel / CSV</label>
@@ -917,12 +1009,12 @@ function render(){
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
  <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
  ${installPrompt&&!isStandalone()?'<button type="button" class="primary" id="installNow2">Install app</button>':''}
- <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${db.trash.length} in trash.</p>
+ <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v21</p></div>`}
+ <p class="footer">Family One v22</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Documents: the Drive file itself is never deleted by Family One.</p>`+
-  (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(t.kind)} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
+  (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
  document.getElementById('nav').innerHTML=
   `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
@@ -931,6 +1023,20 @@ function render(){
    <button data-go="reminders" class="${screen==='reminders'?'on':''}">🔔<span>Remind</span></button>
    <button data-go="family" class="${screen==='family'?'on':''}">👨‍👩‍👧<span>Family</span></button>`;
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{screen=b.dataset.go;render();scrollTo(0,0)});
+ document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{selectedSectionId=b.dataset.section;customOwnerFilter='All';screen='custom';render();scrollTo(0,0)});
+ document.querySelectorAll('[data-add-section]').forEach(b=>b.onclick=()=>openAddSection());
+ document.querySelectorAll('[data-del-section]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;
+  const sec=sectionById(b.dataset.delSection);if(!sec)return;
+  if(customList(sec.id).length)return toast('Section has records — delete records first');
+  if(confirm('Delete empty section "'+sec.name+'"?')){db.sections=db.sections.filter(x=>x.id!==sec.id);
+   delete db.custom[sec.id];save();screen='home';render();toast('Section deleted')}});
+ document.querySelectorAll('[data-custom-filter]').forEach(b=>b.onclick=()=>{customOwnerFilter=b.dataset.customFilter;render()});
+ const cs=document.getElementById('customSearch');
+ const applyCustom=()=>{const q=cs?cs.value.trim().toLowerCase():'';let shown=0;
+  document.querySelectorAll('#customList .docrow').forEach(r=>{const hit=(!q||r.dataset.search.includes(q))&&(customOwnerFilter==='All'||r.dataset.owner===customOwnerFilter);r.hidden=!hit;if(hit)shown++});
+  const nm=document.getElementById('customNoMatch');if(nm)nm.hidden=shown>0};
+ if(cs)cs.oninput=applyCustom;
+ if(customOwnerFilter!=='All')applyCustom();
  document.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>{selectedPersonId=b.dataset.person;screen='member';render();scrollTo(0,0)});
  document.querySelectorAll('[data-quick-person]').forEach(b=>b.onclick=()=>openAdd(b.dataset.quickPerson,null,b.dataset.prefill));
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openAdd(b.dataset.add));
@@ -966,17 +1072,18 @@ function render(){
  if(schoolFilter!=='All')applySchoolFilter();
  document.querySelectorAll('[data-bill-paid]').forEach(b=>b.onclick=()=>toggleBillPaid(b.dataset.billPaid));
  document.querySelectorAll('[data-trash-restore]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;const t=db.trash.find(x=>x.id===b.dataset.trashRestore);
-  if(!t)return;db[t.kind].push(t.item);db.trash=db.trash.filter(x=>x.id!==t.id);save();render();toast('Restored ✓')});
+  if(!t)return;listForKind(t.kind).push(t.item);db.trash=db.trash.filter(x=>x.id!==t.id);save();render();toast('Restored ✓')});
  document.querySelectorAll('[data-trash-del]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;if(confirm('Delete forever? This cannot be undone.')){
   db.trash=db.trash.filter(x=>x.id!==b.dataset.trashDel);save();render();toast('Deleted forever')}});
  const mcf=document.getElementById('moneyCatFilter');if(mcf)mcf.onchange=()=>{moneyCatFilter=mcf.value;render()};
  document.querySelectorAll('[data-mfilter]').forEach(b=>b.onclick=()=>{moneyFilter=b.dataset.mfilter;render()});
  document.querySelectorAll('[data-edit-kind]').forEach(b=>b.onclick=()=>openAdd(b.dataset.editKind,b.dataset.editId));
  document.querySelectorAll('[data-del-kind]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;
-  const kind=b.dataset.delKind,id=b.dataset.delId,item=(db[kind]||[]).find(x=>x.id===id);
+  const kind=b.dataset.delKind,id=b.dataset.delId,item=listForKind(kind).find(x=>x.id===id);
   const label=kind==='docs'?'Delete this document record?'+(item&&item.driveFileId?' The file stays in your Google Drive.':'')
    :'Delete "'+(item?item.name:'this')+'"?';
-  if(confirm(label+' It will stay in Trash for 30 days.')){db[kind]=db[kind].filter(x=>x.id!==id);
+  if(confirm(label+' It will stay in Trash for 30 days.')){const l=listForKind(kind),ix=l.findIndex(x=>x.id===id);
+   if(ix>=0)l.splice(ix,1);
    const tr={id:uid(),kind,item,deletedAt:Date.now()};db.trash.unshift(tr);save();render();showUndo(tr)}});
  const qa=document.getElementById('quickAdd');if(qa)qa.onclick=openQuickAdd;
  const gd=document.getElementById('guideDone');if(gd)gd.onclick=()=>{db.settings.onboardDone=true;save();render()};
@@ -1021,7 +1128,7 @@ save();render();toast('Settings saved ✓')};
 }
 function showUndo(tr){const el=document.getElementById('toast');el.innerHTML='Deleted — in Trash 30 days. <button type="button" id="undoBtn" class="undobtn">Undo</button>';
  el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,6000);
- document.getElementById('undoBtn').onclick=()=>{if(!guardDelete())return;db[tr.kind].push(tr.item);db.trash=db.trash.filter(x=>x.id!==tr.id);
+ document.getElementById('undoBtn').onclick=()=>{if(!guardDelete())return;listForKind(tr.kind).push(tr.item);db.trash=db.trash.filter(x=>x.id!==tr.id);
   save();el.hidden=true;render();toast('Restored ✓')}}
 function toggleBillPaid(id){const b=db.bills.find(x=>x.id===id);if(!b)return;const ym=localToday().slice(0,7);
  b.paidMonths=b.paidMonths||[];
@@ -1080,10 +1187,11 @@ function lockApp(){if(!db.settings.lock||document.getElementById('lockOverlay'))
  input.addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()})}
 function openAdd(kind,editId,prefill){
  const sheet=document.getElementById('sheet');
- const editing=editId?(db[kind]||[]).find(x=>x.id===editId):null;
+ const editing=editId?listForKind(kind).find(x=>x.id===editId):null;
+ const isCustom=String(kind).startsWith('custom:'),customSec=isCustom?sectionById(kind.slice(7)):null;
  let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
  const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',homework:'Add homework',bills:'Add bill / EMI'};
- sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${titles[kind].replace(/^Add /,'')}</h2>
+ sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${isCustom?esc(customSec?customSec.name:'record'):titles[kind].replace(/^Add /,'')}</h2>
  ${kind==='money'?`<div class="seg"><button id="segE" class="${type==='expense'?'on':''}">Expense</button><button id="segI" class="${type==='income'?'on':''}">Income</button></div>
  <label id="fCatLabel">${type==='income'?'Income category':'Expense category'}</label>
  <select id="fCategory"><option value="">Select ${type} category</option>${moneyCats(type).map(c=>`<option ${editing&&editing.category===c?'selected':''}>${esc(c)}</option>`).join('')}<option value="__custom" ${editing&&editing.category&&!moneyCats(type).includes(editing.category)?'selected':''}>Custom category…</option></select>
@@ -1159,6 +1267,16 @@ function openAdd(kind,editId,prefill){
  <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
  <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
  <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`
+ :isCustom?`<label>Name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="e.g. Nexon EV RC / Home loan / Sale deed">
+ <label>Whose record?</label><select id="fOwner">${OWNERS.map(o=>`<option ${((editing?.owner)||prefill||'Family')===o||(o==='Other'&&((editing&&editing.owner&&!OWNERS.includes(editing.owner))||(!editing&&prefill&&!OWNERS.includes(prefill))))?'selected':''}>${o}</option>`).join('')}</select>
+ <input id="fOwnerCustom" placeholder="Custom owner name" value="${editing&&editing.owner&&!OWNERS.includes(editing.owner)?esc(editing.owner):(!editing&&prefill&&!OWNERS.includes(prefill)?esc(prefill):'')}" ${(editing&&editing.owner&&!OWNERS.includes(editing.owner))||(!editing&&prefill&&!OWNERS.includes(prefill))?'':'hidden'}>
+ <label>Date (optional)</label><input id="fDate" type="date" value="${editing?esc(editing.date||''):''}">
+ <label>Expiry / renewal date (optional)</label><input id="fExpiry" type="date" value="${editing?esc(editing.expiryDate||''):''}">
+ <label>Amount ₹ (optional)</label><input id="fAmt" type="number" inputmode="numeric" value="${editing&&editing.amount?esc(editing.amount):''}">
+ <label>Google Drive / document link (optional)</label>
+ <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
+ <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
+ <p class="privacywarn">🔒 Do not type passwords, OTPs or full bank/card numbers here.</p>`
  :`<label>Child</label>${childSelect('fChild',editing?(editing.child||''):(prefill||'Harini'))}
  <label>Title</label><input id="fName" value="${editing?esc(schoolTitle(editing)):''}" placeholder="e.g. Term fees / Maths exam">
  <label>School name</label><input id="fSchool" value="${editing?esc(editing.school||''):''}" placeholder="School name">
@@ -1204,6 +1322,8 @@ function openAdd(kind,editId,prefill){
  [['fMember'],['fChild']].forEach(([id])=>{const sel=document.getElementById(id),cust=document.getElementById(id+'Custom');
   if(sel&&cust){if(sel.value==='Other')cust.hidden=false;
    sel.onchange=()=>{cust.hidden=sel.value!=='Other';if(!cust.hidden)cust.focus()}}});
+ if(isCustom){const os=document.getElementById('fOwner'),oc=document.getElementById('fOwnerCustom');
+  if(os&&oc)os.onchange=()=>{oc.hidden=os.value!=='Other';if(!oc.hidden)oc.focus()}}
  if(kind==='docs'||kind==='medical'||kind==='school'){
   const fi=document.getElementById('fFile'),fc=document.getElementById('fCamera'),
    info=document.getElementById('fFileInfo'),rm=document.getElementById('fFileRemove'),
@@ -1374,6 +1494,16 @@ function openAdd(kind,editId,prefill){
     repeat:document.getElementById('fHwRepeat').value,link,driveLink:link,driveFileId:parseDriveId(link)||'',
     note:document.getElementById('fNote').value.trim()};
    if(editing)Object.assign(editing,vals);else db.homework.unshift({id:uid(),...vals,done:false,createdAt:Date.now()})}
+  else if(isCustom){const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
+   if(linkRaw&&!link)return toast('Enter a valid link');
+   let owner=document.getElementById('fOwner').value;
+   if(owner==='Other')owner=document.getElementById('fOwnerCustom').value.trim()||'Other';
+   const vals={name,owner,date:document.getElementById('fDate').value||'',
+    expiryDate:document.getElementById('fExpiry').value||'',
+    amount:+document.getElementById('fAmt').value||'',link,driveLink:link,
+    driveFileId:parseDriveId(link)||'',note:document.getElementById('fNote').value.trim()};
+   if(editing)Object.assign(editing,vals);
+   else customList(kind.slice(7)).unshift({id:uid(),...vals,createdAt:Date.now()})}
   else if(kind==='people'){const vals={name,relation:document.getElementById('fRelation').value.trim(),
     dob:document.getElementById('fDob').value||'',phone:document.getElementById('fPhone').value.trim(),
     bloodGroup:document.getElementById('fBlood').value,emergency:document.getElementById('fEmergency').value.trim(),
@@ -1389,17 +1519,36 @@ function openAdd(kind,editId,prefill){
    if(editing)Object.assign(editing,vals);else db[kind].push({id:uid(),...vals})}
   save();close();render();toast(editing?'Updated ✓':'Saved ✓')};
 }
+function openAddSection(){
+ const sheet=document.getElementById('sheet');
+ sheet.innerHTML=`<div class="panel"><h2>➕ New section</h2>
+ <p class="hint">Create any section you need — it appears as a card on Home. You can add records with owner, date, expiry, amount, Drive link and note. Importing an Excel sheet with a new name also creates its section automatically.</p>
+ <label>Section name</label><input id="secName" maxlength="40" placeholder="e.g. Vehicles / Loans / Property / Gold">
+ <label>Icon (emoji, optional)</label><input id="secIcon" maxlength="4" placeholder="📂">
+ <div class="sheetfoot"><button class="primary" id="secSave">Create section</button><button class="ghost" id="secCancel">Cancel</button></div></div>`;
+ sheet.hidden=false;document.body.classList.add('sheetopen');
+ const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
+ document.getElementById('secCancel').onclick=close;
+ document.getElementById('secSave').onclick=()=>{
+  const name=document.getElementById('secName').value.trim();
+  if(!name)return toast('Enter section name');
+  const icon=document.getElementById('secIcon').value.trim()||sectionIconGuess(name);
+  const r=ensureSection(name,icon);save();close();
+  selectedSectionId=r.sec.id;customOwnerFilter='All';screen='custom';render();
+  toast(r.created?'Section "'+r.sec.name+'" created ✓':'Section already exists — opened it')}}
 function openQuickAdd(){
  const sheet=document.getElementById('sheet');
  const opts=[['money','💰','Money — income / expense'],['bills','🧾','Bill / EMI due date'],['docs','📁','Document'],['reminders','🔔','Reminder'],
-  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['school','🎒','School note'],['homework','📚','Homework']];
+  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['school','🎒','School note'],['homework','📚','Homework'],
+  ...(db.sections||[]).map(sec=>['custom:'+sec.id,sec.icon||'📂',sec.name]),
+  ['__newsection','➕','New section']];
  sheet.innerHTML=`<div class="panel"><h2>Add…</h2><div class="quickgrid">
  ${opts.map(o=>`<button type="button" class="quickbtn" data-quick="${o[0]}"><span>${o[1]}</span>${o[2]}</button>`).join('')}</div>
  <button class="ghost" id="quickCancel">Cancel</button></div>`;
  sheet.hidden=false;document.body.classList.add('sheetopen');
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('quickCancel').onclick=close;
- sheet.querySelectorAll('[data-quick]').forEach(b=>b.onclick=()=>openAdd(b.dataset.quick))}
+ sheet.querySelectorAll('[data-quick]').forEach(b=>b.onclick=()=>b.dataset.quick==='__newsection'?openAddSection():openAdd(b.dataset.quick))}
 document.getElementById('sheet').addEventListener('click',e=>{
  if(e.target.id==='sheet'){e.target.hidden=true;document.body.classList.remove('sheetopen')}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){
@@ -1471,7 +1620,8 @@ function masterSignature(kind,x){
   case'reminders':return n(x.name)+'|'+(x.date||'')+'|'+(x.time||'');
   default:return n(x.name)}}
 function buildMasterImport(sheets){
- const errors=[],warnings=[],records={people:[],docs:[],medical:[],school:[],homework:[],money:[],bills:[],reminders:[]};
+ const errors=[],warnings=[],records={people:[],docs:[],medical:[],school:[],homework:[],money:[],bills:[],reminders:[],custom:{}};
+ const newSections=[],sectionCounts={};
  const get=(o,...keys)=>{for(const k of keys){const v=o[xlNorm(k)];if(v!==undefined&&xlStr(v)!=='')return v}return''};
  const dateField=(o,sheet,...keys)=>{const raw=get(o,...keys);if(raw==='')return'';
   const d=xlDate(raw);if(d===null){errors.push(sheet+' row '+o.__row+': invalid date "'+xlStr(raw)+'" (use DD-MM-YYYY)');return null}return d};
@@ -1567,19 +1717,61 @@ function buildMasterImport(sheets){
    repeat:['once','daily','weekly','monthly','yearly'].includes(xlStr(get(o,'Repeat')).toLowerCase())?xlStr(get(o,'Repeat')).toLowerCase():'once',
    remindBefore:xlStr(get(o,'Remind Before'))||'same',assignee:xlStr(get(o,'For Whom','Assignee'))||'Family',
    done:xlYes(get(o,'Done'))})}
+ // Unknown sheets create their own section automatically (v22).
+ const SKIP_SHEETS=['instructions','instruction','readme','help','template','howtouse'];
+ for(const [sheetName,rows] of Object.entries(sheets)){
+  const norm=xlNorm(sheetName);
+  if(MASTER_SHEETS[norm]||SKIP_SHEETS.includes(norm))continue;
+  const objs=xlRowsToObjects(rows||[]);
+  const usable=objs.filter(o=>!isExample(o)&&Object.values(o).some(v=>xlStr(v)));
+  if(!usable.length)continue;
+  const existing=db.sections.find(x=>x.name.toLowerCase()===sheetName.trim().toLowerCase());
+  let secId=existing?existing.id:sectionSlug(sheetName);
+  if(!existing&&!newSections.some(x=>x.id===secId)){
+   let base=secId,n=2;while(sectionById(secId)&&sectionById(secId).name.toLowerCase()!==sheetName.trim().toLowerCase())secId=base+'-'+(n++);
+   newSections.push({id:secId,name:sheetName.trim().slice(0,40),icon:sectionIconGuess(sheetName),createdAt:Date.now()})}
+  if(!records.custom[secId])records.custom[secId]=[];
+  for(const o of usable){
+   const name=xlStr(get(o,'Name','Title','Document Name','Record Name'));
+   if(!name){errors.push(sheetName+' row '+o.__row+': Name is required');continue}
+   const date=dateField(o,sheetName,'Date'),expiryDate=dateField(o,sheetName,'Expiry Date','Expiry','Renewal Date');
+   if(date===null||expiryDate===null)continue;
+   const amtRaw=get(o,'Amount'),amount=amtRaw===''?'' : xlAmount(amtRaw);
+   if(amount===null){errors.push(sheetName+' row '+o.__row+': invalid Amount');continue}
+   const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Drive Link','Attachment Link','Document Link','Link')));
+   records.custom[secId].push({id:uid(),name,
+    owner:xlStr(get(o,'Owner','Family Member','Member','For Whom','Whose'))||'Family',
+    date,expiryDate,amount,link,driveLink:link,driveFileId:parseDriveId(link)||'',
+    note:xlStr(get(o,'Note')),source:'excel-import',createdAt:Date.now()})}}
  // Duplicate detection against existing data and within the file.
  let duplicates=0;const dupCounts={};
- for(const kind of Object.keys(records)){
+ for(const kind of Object.keys(records)){if(kind==='custom')continue;
   const seen=new Set((db[kind]||[]).map(x=>masterSignature(kind,x)));
   records[kind]=records[kind].filter(x=>{const sig=masterSignature(kind,x);
    if(seen.has(sig)){duplicates++;dupCounts[kind]=(dupCounts[kind]||0)+1;return false}
    seen.add(sig);return true})}
+ for(const secId of Object.keys(records.custom)){
+  const seen=new Set(customList(secId).map(x=>normName(x.name)+'|'+normName(x.owner)+'|'+(x.date||'')));
+  records.custom[secId]=records.custom[secId].filter(x=>{
+   const sig=normName(x.name)+'|'+normName(x.owner)+'|'+(x.date||'');
+   if(seen.has(sig)){duplicates++;dupCounts['custom:'+secId]=(dupCounts['custom:'+secId]||0)+1;return false}
+   seen.add(sig);return true});
+  sectionCounts[secId]=records.custom[secId].length}
  const counts={};let total=0;
- for(const kind of Object.keys(records)){counts[kind]=records[kind].length;total+=counts[kind]}
- return{records,counts,total,duplicates,dupCounts,errors,warnings}}
+ for(const kind of Object.keys(records)){if(kind==='custom')continue;
+  counts[kind]=records[kind].length;total+=counts[kind]}
+ counts.custom=Object.values(sectionCounts).reduce((a,n)=>a+n,0);total+=counts.custom;
+ return{records,counts,total,duplicates,dupCounts,errors,warnings,newSections,sectionCounts}}
 function masterPreviewHtml(p,fileName){
  const labels={people:'Family',docs:'Documents',medical:'Medical',school:'School',homework:'Homework',money:'Money',bills:'Bills',reminders:'Reminders'};
- const lines=Object.keys(labels).map(k=>labels[k]+': '+p.counts[k]+(p.dupCounts[k]?' ('+p.dupCounts[k]+' duplicate skipped)':'')).join('<br>');
+ let lines=Object.keys(labels).map(k=>labels[k]+': '+p.counts[k]+(p.dupCounts[k]?' ('+p.dupCounts[k]+' duplicate skipped)':'')).join('<br>');
+ const secLines=Object.keys(p.sectionCounts||{}).map(secId=>{
+  const sec=(p.newSections||[]).find(x=>x.id===secId)||sectionById(secId);
+  const isNew=(p.newSections||[]).some(x=>x.id===secId);
+  return (sec?sec.icon+' '+sec.name:secId)+': '+p.sectionCounts[secId]+
+   (isNew?' 🆕 new section will be created':'')+
+   (p.dupCounts['custom:'+secId]?' ('+p.dupCounts['custom:'+secId]+' duplicate skipped)':'')});
+ if(secLines.length)lines+='<br>'+secLines.join('<br>');
  const issues=[...p.errors.map(e=>'❌ '+e),...p.warnings.map(w=>'⚠️ '+w)];
  return '<b>Preview — '+esc(fileName)+'</b><br>'+lines+'<br><b>Total new records: '+p.total+'</b>'+
   (p.duplicates?'<br>Duplicates skipped: '+p.duplicates:'')+
@@ -1658,7 +1850,7 @@ async function handleMasterFile(file){
     else if(head.includes('type')&&head.includes('amount'))sheetName='Money';
     else if(head.includes('relation'))sheetName='Family';
     else if(head.includes('dueday'))sheetName='Bills';
-    else sheetName='Reminders'}
+    else sheetName=base.trim()?base.trim():'Reminders'}
    sheets[sheetName]=rows;
   }else{
    const buf=await file.arrayBuffer();
@@ -1677,11 +1869,19 @@ async function handleMasterFile(file){
  }catch(e){status.innerHTML='❌ Could not read this file. Use the Master Template .xlsx or a CSV with the same headings. ('+esc(e.message||e)+')'}}
 function executeMasterImport(){
  if(!masterImport||!masterImport.total)return;
- let added=0;
+ let added=0;const createdNames=[];
+ for(const sec of masterImport.newSections||[])
+  if(!sectionById(sec.id)){db.sections.push(sec);db.custom[sec.id]=[];createdNames.push(sec.name)}
  for(const kind of Object.keys(masterImport.records)){
+  if(kind==='custom')continue;
   db[kind].push(...masterImport.records[kind]);added+=masterImport.records[kind].length}
+ for(const secId of Object.keys(masterImport.records.custom||{})){
+  customList(secId).push(...masterImport.records.custom[secId]);
+  added+=masterImport.records.custom[secId].length}
  masterImport=null;save();render();
- toast('Excel import done ✓ '+added+' records added — auto backup started')}
+ toast('Excel import done ✓ '+added+' records added'+
+  (createdNames.length?' · new section created: '+createdNames.join(', '):'')+
+  ' — auto backup started')}
 
 function openFileBackup(){
  const sheet=document.getElementById('sheet');
@@ -1716,10 +1916,12 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings)delete data.settings.lock; // PIN never leaves this phone
- return{app:'Family One',version:21,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:22,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
- const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ');
+ const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
+  ', sections: '+((d.sections||[]).length)+', section records: '+
+  Object.values(d.custom||{}).reduce((a,l)=>a+(Array.isArray(l)?l.length:0),0);
  return 'Backup date: '+(raw.exportedAt?new Date(raw.exportedAt).toLocaleString('en-IN'):'unknown')+'\nRecords: '+counts+
   '\n\nRestore merges into current data and never deletes anything. Continue?'}
 function mergeBackup(raw){
@@ -1734,10 +1936,18 @@ function mergeBackup(raw){
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock; // never let a restore change this phone's PIN
   if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=21;
+ if(Array.isArray(incoming.sections))for(const sec of incoming.sections)
+  if(sec&&sec.id&&sec.name&&!sectionById(sec.id)){db.sections.push(clone(sec));added++}
+ if(incoming.custom&&typeof incoming.custom==='object')
+  for(const secId of Object.keys(incoming.custom)){
+   if(!sectionById(secId))db.sections.push({id:secId,name:secId,icon:sectionIconGuess(secId),createdAt:Date.now()});
+   const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
+   (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
+    if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=22;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
-const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
+const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
 let gisPromise=null;
 function loadGis(){
  if(window.google?.accounts?.oauth2)return Promise.resolve();
