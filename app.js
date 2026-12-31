@@ -44,7 +44,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=19;
+db.version=20;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -258,6 +258,31 @@ async function syncSignIn(mode){
   if(!syncStatusMsg)setSyncStatus('⚠️ Sync unavailable — check internet and try again.');
   if(screen==='settings')render();return}
  if(fbUser){syncAuthBusy=false;setSyncStatus('');render();return}
+ // Standalone Android app: native Google account picker (accounts already
+ // on the phone — no email/password typing, no incognito WebView).
+ if(window.AndroidAuth&&typeof AndroidAuth.isAvailable==='function'&&AndroidAuth.isAvailable()){
+  try{
+   setSyncStatus('Opening Google account picker…');
+   if(screen==='settings')render();
+   const token=await new Promise((resolve,reject)=>{
+    window.__androidAuthResult=(t,err)=>{window.__androidAuthResult=null;
+     err?reject(new Error(err)):resolve(t)};
+    AndroidAuth.signIn();
+    setTimeout(()=>{if(window.__androidAuthResult){window.__androidAuthResult=null;
+     reject(new Error('native-timeout: account picker did not return'))}},120000)});
+   const credential=f.authM.GoogleAuthProvider.credential(token);
+   const result=await f.authM.signInWithCredential(f.auth,credential);
+   fbUser=result.user||fbUser;syncAuthBusy=false;setAuthPending(null);setSyncStatus('');
+   toast('Signed in ✓ '+(fbUser&&fbUser.email||''));
+  }catch(e){
+   syncAuthBusy=false;setAuthPending(null);
+   const msg=String(e&&e.message||e||'error');
+   if(/cancel/i.test(msg))setSyncStatus('⚠️ Google sign-in cancelled. Tap Sign in with Google to try again.');
+   else setSyncStatus('⚠️ Native Google sign-in failed ('+msg+'). Check the account is added on this phone and internet is on, then try again.');
+  }
+  if(screen==='settings'||screen==='home')render();
+  return;
+ }
  const provider=new f.authM.GoogleAuthProvider();
  provider.setCustomParameters({prompt:'select_account'});
  const useRedirect=mode==='redirect'; // v19: popup first on Android/desktop/iOS; redirect only explicit fallback (storage-partitioned browsers break redirect state)
@@ -748,7 +773,7 @@ function render(){
   ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v19 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v20 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -888,7 +913,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v19</p></div>`}
+ <p class="footer">Family One v20</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Documents: the Drive file itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(t.kind)} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1702,7 +1727,7 @@ function mergeBackup(raw){
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock; // never let a restore change this phone's PIN
   if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=19;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=20;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
