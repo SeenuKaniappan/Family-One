@@ -1,6 +1,7 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
+// v27: ONE compact Home slider for medical/bills/reminders/docs/homework/school alerts.
 // v26: face/biometric unlock (WebAuthn Face ID/Touch ID + Android BiometricPrompt), PIN fallback.
 // v25: compact auto-rotating reminder slides on Home (4 sec, swipe/touch-pause).
 // v24: section Drive folders (Family One/<Section>), section uploads go there;
@@ -44,7 +45,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:26,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:27,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -65,7 +66,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=26;
+db.version=27;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -155,7 +156,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v26';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v27';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -731,6 +732,39 @@ const upcomingReminders=()=>db.reminders.filter(r=>r&&!r.done)
   if(a.at)return -1;if(b.at)return 1;
   return String(a.r.name||'').localeCompare(String(b.r.name||''));
  }).slice(0,7);
+
+// v27: one compact slider for ALL urgent Home alerts, sorted by urgency/date.
+const slideDayLabel=iso=>{const n=daysTo(iso);if(n===null)return'';
+ return n<0?'overdue '+Math.abs(n)+' day'+(Math.abs(n)>1?'s':''):n===0?'today':n===1?'tomorrow':'in '+n+' days'};
+function homeSlides(){
+ const out=[],push=(kind,id,icon,label,title,sub,at,scr,openKind)=>out.push({kind,id,icon,label,title,sub,at:at?+at:Infinity,screen:scr,openKind:openKind||kind});
+ db.medical.forEach(m=>{const v=nextVisitInfo(m);if(v&&v.n<=7)
+  push('medical',m.id,'🏥','MEDICAL NEXT VISIT',medTitle(m),
+   [medMember(m),v.label.replace(/^🏥\s*/,''),slideDayLabel(m.nextVisit)].filter(Boolean).join(' · '),
+   new Date(m.nextVisit+'T09:00:00'),'medical')});
+ db.bills.filter(b=>!billPaid(b)&&billDueIn(b)<=7).forEach(b=>{const due=billNextDue(b);
+  push('bills',b.id,'🧾','BILL DUE',b.name,
+   [fmt(b.amount),'due '+due.toLocaleDateString('en-IN',{day:'numeric',month:'short'}),billDueIn(b)===0?'today':billDueIn(b)===1?'tomorrow':'in '+billDueIn(b)+' days'].join(' · '),
+   due,'money','bills')});
+ upcomingReminders().forEach(({r,at})=>
+  push('reminders',r.id,'🔔','REMINDER',r.name||'Reminder',reminderSlideSub(r,at),at,'reminders'));
+ db.docs.forEach(d=>{const e=expiryInfo(d);if(e&&e.n<=30)
+  push('docs',d.id,'📁','DOCUMENT EXPIRY',d.name,[docOwner(d),e.label.replace(/^[⚠️⏳]\s*/,''),slideDayLabel(d.expiryDate)].filter(Boolean).join(' · '),
+   new Date(d.expiryDate+'T09:00:00'),'docs')});
+ (db.sections||[]).forEach(sec=>customList(sec.id).forEach(x=>{const e=expiryInfo(x);if(e&&e.n<=30)
+  push('custom:'+sec.id,x.id,sec.icon||'📂',sec.name.toUpperCase()+' EXPIRY',x.name,
+   [x.owner,e.label.replace(/^[⚠️⏳]\s*/,''),slideDayLabel(x.expiryDate)].filter(Boolean).join(' · '),
+   new Date(x.expiryDate+'T09:00:00'),'custom','custom:'+sec.id)}));
+ schoolAlerts().forEach(x=>push('school',x.m.id,'🎒','SCHOOL',schoolTitle(x.m),
+  [x.m.child,x.label].filter(Boolean).join(' · '),
+  new Date((x.label.includes('Exam')?x.m.examDate:x.m.feeDueDate)+'T09:00:00'),'school'));
+ hwToday().forEach(h=>push('homework',h.id,'📚','HOMEWORK PENDING',
+  (h.subject?h.subject+' — ':'')+(h.task||h.name||'Homework'),
+  [h.child,slideDayLabel(h.dueDate||h.date)||'today'].filter(Boolean).join(' · '),
+  new Date((h.dueDate||h.date||localToday())+'T09:00:00'),'school','homework'));
+ const pri={medical:0,bills:1,homework:2,school:3,docs:4,reminders:5};
+ return out.sort((a,b)=>a.at-b.at||((pri[a.kind]??4)-(pri[b.kind]??4))).slice(0,12);
+}
 const reminderSlideSub=(r,at)=>{
  const who=r.assignee||r.member||'Family',parts=[who];
  if(at){
@@ -753,23 +787,24 @@ const reminderSlideSub=(r,at)=>{
 function reminderSlidesHtml(list){
  if(!list.length)return'';
  remSlideIdx=((remSlideIdx%list.length)+list.length)%list.length;
- const {r,at}=list[remSlideIdx];
- return `<div class="remstrip" id="remStrip" aria-label="Upcoming reminders">
-  <button type="button" class="remmain" id="remOpen" data-rem-open="${esc(r.id)}"
-   aria-label="Open reminder ${esc(r.name||'Reminder')}">
-   <span class="rembell" aria-hidden="true">🔔</span>
-   <span class="remtext"><small>REMINDER</small><b id="remTitle">${esc(r.name||'Reminder')}</b>
-   <span id="remSub">${esc(reminderSlideSub(r,at))}</span></span>
+ const x=list[remSlideIdx];
+ return `<div class="remstrip" id="remStrip" aria-label="Urgent alerts and reminders">
+  <button type="button" class="remmain" id="remOpen" data-rem-open="${esc(x.id)}"
+   data-slide-kind="${esc(x.kind)}" data-slide-screen="${esc(x.screen)}" data-slide-open-kind="${esc(x.openKind)}"
+   aria-label="Open ${esc(x.title)}">
+   <span class="rembell" id="remIcon" aria-hidden="true">${esc(x.icon)}</span>
+   <span class="remtext"><small id="remLabel">${esc(x.label)}</small><b id="remTitle">${esc(x.title)}</b>
+   <span id="remSub">${esc(x.sub)}</span></span>
   </button>
   <span class="remcontrols">
    <span class="remcount" id="remCount">${remSlideIdx+1} / ${list.length}</span>
    <span class="remarrows">
-    <button type="button" data-rem-dir="-1" aria-label="Previous reminder">‹</button>
-    <button type="button" data-rem-dir="1" aria-label="Next reminder">›</button>
+    <button type="button" data-rem-dir="-1" aria-label="Previous alert">‹</button>
+    <button type="button" data-rem-dir="1" aria-label="Next alert">›</button>
    </span>
    <span class="remdots" id="remDots">${list.map((_,i)=>
     `<button type="button" data-rem-dot="${i}" class="${i===remSlideIdx?'on':''}"
-     aria-label="Reminder ${i+1} of ${list.length}"></button>`).join('')}</span>
+     aria-label="Alert ${i+1} of ${list.length}"></button>`).join('')}</span>
   </span>
   <span class="remprogress" aria-hidden="true"><i id="remProgress"></i></span>
  </div>`;
@@ -779,7 +814,7 @@ function startReminderSlides(){
  stopReminderSlides();
  const strip=document.getElementById('remStrip');
  if(!strip||screen!=='home')return;
- const list=upcomingReminders();if(list.length<2)return;
+ const list=homeSlides();if(list.length<2)return;
  const bar=document.getElementById('remProgress');
  if(bar){bar.classList.remove('run');void bar.offsetWidth;
   if(!remSlidePaused&&!document.hidden)bar.classList.add('run')}
@@ -788,14 +823,18 @@ function startReminderSlides(){
 }
 function showReminderSlide(next){
  const strip=document.getElementById('remStrip');if(!strip)return;
- const list=upcomingReminders();if(!list.length)return;
+ const list=homeSlides();if(!list.length)return;
  remSlideIdx=((next%list.length)+list.length)%list.length;
- const {r,at}=list[remSlideIdx];
+ const x=list[remSlideIdx];
  const open=document.getElementById('remOpen');
- if(open){open.dataset.remOpen=r.id;open.setAttribute('aria-label','Open reminder '+(r.name||'Reminder'))}
+ if(open){open.dataset.remOpen=x.id;open.dataset.slideKind=x.kind;
+  open.dataset.slideScreen=x.screen;open.dataset.slideOpenKind=x.openKind;
+  open.setAttribute('aria-label','Open '+x.title)}
+ const icon=document.getElementById('remIcon'),label=document.getElementById('remLabel');
+ if(icon)icon.textContent=x.icon;if(label)label.textContent=x.label;
  const title=document.getElementById('remTitle'),sub=document.getElementById('remSub');
- if(title)title.textContent=r.name||'Reminder';
- if(sub)sub.textContent=reminderSlideSub(r,at);
+ if(title)title.textContent=x.title;
+ if(sub)sub.textContent=x.sub;
  const count=document.getElementById('remCount');
  if(count)count.textContent=(remSlideIdx+1)+' / '+list.length;
  document.querySelectorAll('[data-rem-dot]').forEach((d,i)=>d.classList.toggle('on',i===remSlideIdx));
@@ -825,12 +864,12 @@ function bindReminderSlides(){
   e.stopPropagation();showReminderSlide(+b.dataset.remDot)});
  const open=document.getElementById('remOpen');
  if(open)open.onclick=()=>{if(Date.now()-remSlideSwipedAt<500)return;
-  stopReminderSlides();screen='reminders';render();openAdd('reminders',open.dataset.remOpen)};
+  stopReminderSlides();screen=open.dataset.slideScreen||'reminders';if(screen==='custom')selectedSectionId=(open.dataset.slideOpenKind||'').slice(7);render();openAdd(open.dataset.slideOpenKind||'reminders',open.dataset.remOpen)};
  startReminderSlides();
 }
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)stopReminderSlides();else startReminderSlides()});
-if(window.FamilyOneSync)Object.assign(window.FamilyOneSync,{upcomingReminders,reminderSlideSub,showReminderSlide,getReminderSlideIdx:()=>remSlideIdx});
+if(window.FamilyOneSync)Object.assign(window.FamilyOneSync,{upcomingReminders,homeSlides,reminderSlideSub,showReminderSlide,getReminderSlideIdx:()=>remSlideIdx});
 const billNextDue=b=>{const now=new Date(),day=Math.min(31,Math.max(1,+b.dueDay||1));
  const mk=(y,m)=>new Date(y,m,Math.min(day,new Date(y,m+1,0).getDate()));
  let d=mk(now.getFullYear(),now.getMonth());const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
@@ -953,7 +992,7 @@ function render(){
   const due7=billsDue7(),due7Total=due7.reduce((a,b)=>a+ +b.amount,0),bk=backupHomeText();
   const visits=db.medical.map(m=>({m,v:nextVisitInfo(m)})).filter(x=>x.v&&x.v.n<=7).sort((a,b)=>a.v.n-b.v.n);
   const sAlerts=schoolAlerts(),hwT=hwToday();
-  const remSlides=upcomingReminders(),nextRem=remSlides[0]?.r;
+  const remSlides=homeSlides(),nextRem=upcomingReminders()[0]?.r;
   const card=(go,icon,title,line1,line2)=>`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
   const mt=monthTotals();
   const steps=[[!!db.settings.familyName,'Set your family name','settings'],[db.people.length>0,'Add family members','family'],
@@ -963,11 +1002,6 @@ function render(){
   ${showGuide?`<div class="guide"><div class="guidehead"><b>👋 Start here — 4 quick steps</b><button type="button" class="smallbtn" id="guideDone">Hide</button></div>
    ${steps.map(x=>`<button type="button" class="guidestep" data-go="${x[2]}"><span>${x[0]?'✅':'⬜'}</span>${x[1]}<em>›</em></button>`).join('')}</div>`:''}
   <button type="button" class="statusstrip" data-go="settings"><span>${bk[0]}</span><small>${esc(bk[1])}</small></button>
-  ${expiring.length?`<button type="button" class="alertstrip" data-go="docs"><b>⚠️ ${expiring.length} document${expiring.length>1?'s':''} expiring soon / expired</b><small>${expiring.slice(0,3).map(x=>esc(x.d.name)+' ('+esc(docOwner(x.d))+') — '+esc(x.e.label)).join('<br>')}</small></button>`:''}
-  ${visits.length?`<button type="button" class="alertstrip" data-go="medical"><b>🏥 ${visits.length} medical next visit${visits.length>1?'s':''} due soon</b><small>${visits.slice(0,3).map(x=>esc(medMember(x.m)||medTitle(x.m))+' — '+esc(x.v.label)).join('<br>')}</small></button>`:''}
-  ${sAlerts.length?`<button type="button" class="alertstrip" data-go="school"><b>🎒 School fee / exam due soon</b><small>${sAlerts.slice(0,3).map(x=>esc(x.m.child||schoolTitle(x.m))+' — '+esc(x.label)).join('<br>')}</small></button>`:''}
-  ${hwT.length?`<button type="button" class="alertstrip" data-go="school"><b>📚 ${hwT.length} homework pending today</b><small>${hwT.slice(0,3).map(h=>esc(h.child||'')+' '+esc(h.subject||'')+' — '+esc(h.task||h.name)).join('<br>')}</small></button>`:''}
-  ${due7.length?`<button type="button" class="alertstrip" data-go="money"><b>🧾 ${due7.length} bill${due7.length>1?'s':''} due in next 7 days — ${fmt(due7Total)}</b><small>${due7.map(b=>esc(b.name)+' '+fmt(b.amount)+' · due '+billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})).join('<br>')}</small></button>`:''}
   ${!isStandalone()&&!db.settings.installDismissed?`<div class="guide"><div class="guidehead"><b>📲 Install Family One on your phone</b><button type="button" class="smallbtn" id="installHide">Hide</button></div>
    <p class="hint">${/iPhone|iPad/.test(navigator.userAgent)?'In Safari tap Share ⬆️ → Add to Home Screen → Add. Then open Family One from your home screen like an app.':'Tap the browser menu ⋮ → Install app / Add to Home screen.'}</p>
    ${installPrompt?'<button type="button" class="primary" id="installNow">Install app</button>':''}</div>`:''}
@@ -985,7 +1019,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v26 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v27 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1153,7 +1187,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v26</p></div>`}
+ <p class="footer">Family One v27</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -2279,7 +2313,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:26,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:27,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2311,7 +2345,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=26;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=27;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
