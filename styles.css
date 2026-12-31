@@ -127,3 +127,12 @@ body.sheetopen{overflow:hidden}
 #lockOverlay{position:fixed;inset:0;background:#06231f;z-index:100;display:grid;place-items:center;padding:20px}
 .lockbox{width:min(420px,100%);background:#0b2e2a;border:1px solid #1d5a50;border-radius:24px;padding:26px 22px;text-align:center}
 .lockicon{font-size:44px}.lockbox input{text-align:center;font-size:24px;letter-spacing:8px}
+
+/* v14 medical/family/school */
+textarea{resize:vertical;min-height:52px;line-height:1.4}
+.callrow{display:flex;gap:7px;margin-top:7px}.callrow .docbtn{min-height:40px;display:inline-flex;align-items:center}
+.persontext span{display:block;overflow-wrap:anywhere}
+#medSearch{margin:4px 0 10px;min-height:50px}
+.sheetfoot{display:flex;gap:10px}.sheetfoot .primary{flex:1;margin:0}.sheetfoot .ghost{flex:0 0 34%;margin:0}
+.panel{scroll-padding-bottom:110px}
+#toast .undobtn{pointer-events:auto}

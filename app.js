@@ -2,6 +2,12 @@
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','bills','trash'];
 const OWNERS=['Family','Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Other'];
+const MEMBERS=['Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Family','Other'];
+// v14: full Medical form (member/date/doctor/medicine/next visit/allergy/attachment);
+// Family (relation/DOB/phone/blood/emergency) and School (child/class/fees/exam) expanded too.
+const INCOME_CATS=['Salary','Rent income','Car shed income','Business','Interest','Refund','Other income'];
+const EXPENSE_CATS=['Food / Groceries','EB / Electricity','Mobile / Internet','Home loan EMI','Car loan EMI','Personal loan EMI','Maintenance','Insurance','Medical','School','Travel / Petrol / EV charging','Shopping','Rent','Other expense'];
+const moneyCats=t=>t==='income'?INCOME_CATS:EXPENSE_CATS;
 const BILL_CATS=['Home loan','Car loan','Personal loan','EB / Electricity','Mobile / Internet','Insurance','School fees','Rent','Maintenance','Other'];
 // v12: ready-to-use — edit/delete everywhere, doc search, money filters,
 // first-use checklist, install guidance, backup status, quick-add menu.
@@ -21,7 +27,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:13,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:14,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],bills:[],trash:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -34,7 +40,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=13;
+db.version=14;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>(+n<0?'−₹':'₹')+Math.abs(Math.round(n)).toLocaleString('en-IN');
@@ -55,6 +61,22 @@ const expiryInfo=d=>{const n=daysTo(d.expiryDate);if(n===null)return null;
 const docOwner=d=>d.owner||'Family';
 const docSub=d=>['👤 '+docOwner(d),(d.docType&&d.docType!==d.name)?d.docType:'',expiryInfo(d)?.label||'',d.fileName,d.size?fmtSize(d.size):'',d.note||'',
  d.driveFileId?'In Google Drive ✓':(d.link?'Link saved':'')].filter(Boolean).join(' · ');
+const medMember=m=>m.member||'';
+const medTitle=m=>m.title||m.name||'Medical record';
+const nextVisitInfo=m=>{const n=daysTo(m.nextVisit);if(n===null)return null;
+ return n<0?{n,label:'⚠️ Next visit was '+fmtDate(m.nextVisit),cls:'expired'}:n===0?{n,label:'🏥 Next visit today',cls:'soon'}:
+ n<=7?{n,label:'🏥 Next visit in '+n+' day'+(n>1?'s':'')+' · '+fmtDate(m.nextVisit),cls:'soon'}:{n,label:'Next visit '+fmtDate(m.nextVisit),cls:''}};
+const medSub=m=>[medMember(m)?'👤 '+medMember(m):'',m.date?fmtDate(m.date):'',m.doctor?'Dr/Hospital: '+m.doctor:'',
+ m.medicine?'💊 '+m.medicine:'',nextVisitInfo(m)?.label||'',m.allergy?'⚠️ Allergy: '+m.allergy:'',
+ m.fileName?'📎 '+m.fileName:(docLink(m)?'📎 Attachment saved':''),m.note||''].filter(Boolean).join(' · ');
+const personSub=p=>[p.relation,p.dob?'🎂 '+fmtDate(p.dob):'',p.phone?'📞 '+p.phone:'',
+ p.bloodGroup?'🩸 '+p.bloodGroup:'',p.emergency?'Emergency: '+p.emergency:'',p.note||''].filter(Boolean).join(' · ');
+const schoolTitle=m=>m.title||m.name||'School note';
+const schoolSub=m=>[m.child?'👤 '+m.child:'',m.school,m.className?'Class '+m.className:'',
+ +m.feeAmount?'Fee '+fmt(m.feeAmount):'',m.feeDueDate?'Fee due '+fmtDate(m.feeDueDate):'',
+ m.examDate?'📝 Exam '+fmtDate(m.examDate):'',m.teacherPhone?'📞 '+m.teacherPhone:'',m.note||''].filter(Boolean).join(' · ');
+const memberSelect=(id,current)=>`<select id="${id}"><option value="">Select member</option>${MEMBERS.map(o=>`<option ${current===o?'selected':''}>${o}</option>`).join('')}</select>
+ <input id="${id}Custom" placeholder="Custom name" value="${current&&!MEMBERS.includes(current)?esc(current):''}" ${current&&!MEMBERS.includes(current)?'':'hidden'}>`;
 const reminderText=r=>{const parts=[];if(r.date)parts.push(fmtDate(r.date)+(r.time?' '+r.time:''));else if(r.when)parts.push(r.when);
  if(r.repeat&&r.repeat!=='once')parts.push('repeats '+r.repeat);
  if(r.remindBefore&&r.remindBefore!=='same')parts.push('remind '+r.remindBefore+' before');
@@ -117,7 +139,7 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
-let screen='home',moneyFilter='all',docOwnerFilter='All';
+let screen='home',moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All';
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
@@ -131,6 +153,7 @@ function render(){
   const emi=db.money.filter(m=>m.emi),emiTotal=emi.reduce((a,m)=>a+ +m.amount,0);
   const expiring=db.docs.map(d=>({d,e:expiryInfo(d)})).filter(x=>x.e&&x.e.n<=30).sort((a,b)=>a.e.n-b.e.n);
   const due7=billsDue7(),due7Total=due7.reduce((a,b)=>a+ +b.amount,0),bk=backupHomeText();
+  const visits=db.medical.map(m=>({m,v:nextVisitInfo(m)})).filter(x=>x.v&&x.v.n<=7).sort((a,b)=>a.v.n-b.v.n);
   const nextRem=db.reminders.find(r=>!r.done);
   const card=(go,icon,title,line1,line2)=>`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
   const mt=monthTotals();
@@ -142,6 +165,7 @@ function render(){
    ${steps.map(x=>`<button type="button" class="guidestep" data-go="${x[2]}"><span>${x[0]?'✅':'⬜'}</span>${x[1]}<em>›</em></button>`).join('')}</div>`:''}
   <button type="button" class="statusstrip" data-go="settings"><span>${bk[0]}</span><small>${esc(bk[1])}</small></button>
   ${expiring.length?`<button type="button" class="alertstrip" data-go="docs"><b>⚠️ ${expiring.length} document${expiring.length>1?'s':''} expiring soon / expired</b><small>${expiring.slice(0,3).map(x=>esc(x.d.name)+' ('+esc(docOwner(x.d))+') — '+esc(x.e.label)).join('<br>')}</small></button>`:''}
+  ${visits.length?`<button type="button" class="alertstrip" data-go="medical"><b>🏥 ${visits.length} medical next visit${visits.length>1?'s':''} due soon</b><small>${visits.slice(0,3).map(x=>esc(medMember(x.m)||medTitle(x.m))+' — '+esc(x.v.label)).join('<br>')}</small></button>`:''}
   ${due7.length?`<button type="button" class="alertstrip" data-go="money"><b>🧾 ${due7.length} bill${due7.length>1?'s':''} due in next 7 days — ${fmt(due7Total)}</b><small>${due7.map(b=>esc(b.name)+' '+fmt(b.amount)+' · due '+billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})).join('<br>')}</small></button>`:''}
   ${!isStandalone()&&!db.settings.installDismissed?`<div class="guide"><div class="guidehead"><b>📲 Install Family One on your phone</b><button type="button" class="smallbtn" id="installHide">Hide</button></div>
    <p class="hint">${/iPhone|iPad/.test(navigator.userAgent)?'In Safari tap Share ⬆️ → Add to Home Screen → Add. Then open Family One from your home screen like an app.':'Tap the browser menu ⋮ → Install app / Add to Home screen.'}</p>
@@ -153,26 +177,33 @@ function render(){
   ${card('family','👨‍👩‍👧‍👦','Family',db.people.length?db.people.map(x=>esc(x.name)).slice(0,4).join(' · '):'No members yet',db.people.length?`${db.people.length} members`:'Tap to add family')}
   ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
-  ${card('medical','🏥','Medical',db.medical[0]?esc(db.medical[0].name):'No notes yet',db.medical[0]?esc(db.medical[0].note):'Tap to add medical note')}
-  ${card('school','🎒','School',db.school[0]?esc(db.school[0].name):'No notes yet',db.school[0]?esc(db.school[0].note):'Tap to add school note')}
+  ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
+  ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note')}
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v13 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v14 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
-  const list=[...db.money].reverse().filter(m=>moneyFilter==='all'||(moneyFilter==='emi'?m.emi:m.type===moneyFilter));
+  const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
+  const list=[...db.money].reverse().filter(m=>(moneyFilter==='all'||(moneyFilter==='emi'?m.emi:m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter));
+  const catTotals={};db.money.filter(m=>m.type==='expense'&&String(m.date||'').slice(0,7)===localToday().slice(0,7))
+   .forEach(m=>{const c=m.category||'Other expense';catTotals[c]=(catTotals[c]||0)+ +m.amount});
+  const topCats=Object.entries(catTotals).sort((a,b)=>b[1]-a[1]).slice(0,3);
   h=`<div class="hero"><small>Balance (all entries)</small><b>${fmt(t.b)}</b><span>Income ${fmt(t.i)} · Expense ${fmt(t.e)}</span>
-  <span class="herosub">This month: income ${fmt(mt.i)} · expense ${fmt(mt.e)} · balance ${fmt(mt.b)}</span></div>
+  <span class="herosub">This month: income ${fmt(mt.i)} · expense ${fmt(mt.e)} · balance ${fmt(mt.b)}</span>
+  ${topCats.length?`<span class="herosub">Top expense: ${topCats.map(x=>esc(x[0])+' '+fmt(x[1])).join(' · ')}</span>`:''}</div>
  <button class="primary" data-add="money">+ Add income / expense</button>
  <button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
  <h3>Bills &amp; EMI due dates</h3>
  ${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),b=>`<div class="row billrow"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay} · next ${billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}${billPaid(b)?' · paid this month':' · not paid'}${b.remindDays?' · remind '+b.remindDays+' day(s) before':''}</small></span><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No bills/EMI due dates yet — tap Add bill / EMI above')}
  <div class="chips">${mf.map(x=>`<button type="button" class="chip ${moneyFilter===x[0]?'on':''}" data-mfilter="${x[0]}">${x[1]}</button>`).join('')}</div>
+ ${usedCats.length?`<label>Category filter</label><select id="moneyCatFilter"><option>All</option>${usedCats.map(c=>`<option ${moneyCatFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`:''}
  <h3>${moneyFilter==='emi'?'EMI list':'Entries'}</h3>
- ${rows(list,m=>`<div class="row"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span><span class="rowend"><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
+ ${rows(list,m=>`<div class="row"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span><span class="rowend"><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
    moneyFilter==='emi'?'No EMI yet — tap Add above and tick Monthly EMI':'No entries here yet — tap Add above')}`}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>
- <p class="hint">Add each family member with a note — relation, phone, blood group, anything useful.</p>`+
-  rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0].toUpperCase())}</i><div class="persontext"><b>${esc(p.name)}</b><span>${esc(p.note||'')}</span></div>${actBtns('people',p.id)}</div>`,'No family members yet — tap Add above')}
+ <p class="hint">Relation, date of birth, phone, blood group and emergency contact for each member.</p>`+
+  rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0].toUpperCase())}</i><div class="persontext"><b>${esc(p.name)}</b><span>${esc(personSub(p))}</span>
+   ${p.phone?`<span class="callrow"><a class="docbtn" href="tel:${esc(String(p.phone).replace(/[^+\d]/g,''))}">📞 Call</a><a class="docbtn" href="https://wa.me/${esc(String(p.phone).replace(/\D/g,''))}" target="_blank" rel="noopener">WhatsApp</a></span>`:''}</div>${actBtns('people',p.id)}</div>`,'No family members yet — tap Add above')}
  if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>
  <button type="button" class="ghost importbtn" id="importDrive">⬇️ Import from Google Drive</button>
  <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>
@@ -187,12 +218,16 @@ function render(){
  ${'Notification'in window&&Notification.permission==='default'?'<button type="button" class="ghost" id="notifBtn">🔔 Enable phone notifications</button>':''}
  <p class="hint">Tap a reminder to mark it done. ${db.reminders.filter(r=>!r.done).length} pending. Use 📅 Calendar for a reliable phone-calendar reminder (best on iPhone).</p>`+
   rows(sorted,r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet — tap Add above')}
- if(screen==='medical'){h=`<button class="primary" data-add="medical">+ Add medical note</button>
- <p class="hint">Doctor visits, medicines, reports — write the date in the note.</p><p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details here.</p>`+
-  rows(db.medical,m=>`<div class="row"><span>🏥 ${esc(m.name)}<small>${esc(m.note||'')}</small></span>${actBtns('medical',m.id)}</div>`,'No medical notes yet — tap Add above')}
+ if(screen==='medical'){const medMembers=[...new Set(db.medical.map(medMember).filter(Boolean))];
+  h=`<button class="primary" data-add="medical">+ Add medical record</button>
+ <p class="hint">Doctor visit, medicine, next visit and prescription/report — all in one record.</p><p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details here.</p>
+ ${medMembers.length>1?`<div class="chips wrapchips">${['All',...medMembers].map(o=>`<button type="button" class="chip ${medFilter===o?'on':''}" data-med-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
+ ${db.medical.length>1?'<input id="medSearch" type="search" placeholder="🔍 Search medical — name, doctor, medicine…" aria-label="Search medical records">':''}<div id="medList">`+
+  rows(db.medical,m=>`<div class="row docrow" data-member="${esc(medMember(m))}" data-search="${esc((medTitle(m)+' '+medMember(m)+' '+(m.doctor||'')+' '+(m.medicine||'')+' '+(m.allergy||'')+' '+(m.note||'')).toLowerCase())}"><span class="docname">🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}<button type="button" class="docbtn" data-edit-kind="medical" data-edit-id="${esc(m.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="medical" data-del-id="${esc(m.id)}">Delete</button></span></div>`,'No medical records yet — tap Add above')+
+  `<div class="row empty" id="medNoMatch" hidden>No medical record matches your search.</div></div>`}
  if(screen==='school'){h=`<button class="primary" data-add="school">+ Add school note</button>
- <p class="hint">Fees, exams, homework, school events — write the date in the note.</p>`+
-  rows(db.school,m=>`<div class="row"><span>🎒 ${esc(m.name)}<small>${esc(m.note||'')}</small></span>${actBtns('school',m.id)}</div>`,'No school notes yet — tap Add above')}
+ <p class="hint">Child, school, class, fees, exam date and teacher phone.</p>`+
+  rows(db.school,m=>`<div class="row"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span>${actBtns('school',m.id)}</div>`,'No school notes yet — tap Add above')}
  if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
@@ -234,7 +269,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v13</p></div>`}
+ <p class="footer">Family One v14</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Documents: the Drive file itself is never deleted by Family One.</p>`+
   rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(t.kind)} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span><span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn danger" data-trash-del="${esc(t.id)}">Delete forever</button></span></div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -256,11 +291,19 @@ function render(){
  const nb=document.getElementById('notifBtn');if(nb)nb.onclick=async()=>{const p=await Notification.requestPermission().catch(()=>'denied');
   toast(p==='granted'?'Notifications on ✓':'Notifications not allowed — use 📅 Calendar');render()};
  document.querySelectorAll('[data-owner-filter]').forEach(b=>b.onclick=()=>{docOwnerFilter=b.dataset.ownerFilter;render()});
+ document.querySelectorAll('[data-med-filter]').forEach(b=>b.onclick=()=>{medFilter=b.dataset.medFilter;render()});
+ const ms=document.getElementById('medSearch');
+ const applyMedFilter=()=>{const q=ms?ms.value.trim().toLowerCase():'';let shown=0;
+  document.querySelectorAll('#medList .docrow').forEach(r=>{const hit=(!q||r.dataset.search.includes(q))&&(medFilter==='All'||r.dataset.member===medFilter);r.hidden=!hit;if(hit)shown++});
+  const nm=document.getElementById('medNoMatch');if(nm)nm.hidden=shown>0};
+ if(ms)ms.oninput=applyMedFilter;
+ if(medFilter!=='All')applyMedFilter();
  document.querySelectorAll('[data-bill-paid]').forEach(b=>b.onclick=()=>toggleBillPaid(b.dataset.billPaid));
  document.querySelectorAll('[data-trash-restore]').forEach(b=>b.onclick=()=>{const t=db.trash.find(x=>x.id===b.dataset.trashRestore);
   if(!t)return;db[t.kind].push(t.item);db.trash=db.trash.filter(x=>x.id!==t.id);save();render();toast('Restored ✓')});
  document.querySelectorAll('[data-trash-del]').forEach(b=>b.onclick=()=>{if(confirm('Delete forever? This cannot be undone.')){
   db.trash=db.trash.filter(x=>x.id!==b.dataset.trashDel);save();render();toast('Deleted forever')}});
+ const mcf=document.getElementById('moneyCatFilter');if(mcf)mcf.onchange=()=>{moneyCatFilter=mcf.value;render()};
  document.querySelectorAll('[data-mfilter]').forEach(b=>b.onclick=()=>{moneyFilter=b.dataset.mfilter;render()});
  document.querySelectorAll('[data-edit-kind]').forEach(b=>b.onclick=()=>openAdd(b.dataset.editKind,b.dataset.editId));
  document.querySelectorAll('[data-del-kind]').forEach(b=>b.onclick=()=>{
@@ -369,9 +412,12 @@ function openAdd(kind,editId){
  const sheet=document.getElementById('sheet');
  const editing=editId?(db[kind]||[]).find(x=>x.id===editId):null;
  let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
- const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical note',school:'Add school note',bills:'Add bill / EMI'};
+ const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',bills:'Add bill / EMI'};
  sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${titles[kind].replace(/^Add /,'')}</h2>
  ${kind==='money'?`<div class="seg"><button id="segE" class="${type==='expense'?'on':''}">Expense</button><button id="segI" class="${type==='income'?'on':''}">Income</button></div>
+ <label id="fCatLabel">${type==='income'?'Income category':'Expense category'}</label>
+ <select id="fCategory"><option value="">Select ${type} category</option>${moneyCats(type).map(c=>`<option ${editing&&editing.category===c?'selected':''}>${esc(c)}</option>`).join('')}<option value="__custom" ${editing&&editing.category&&!moneyCats(type).includes(editing.category)?'selected':''}>Custom category…</option></select>
+ <input id="fCategoryCustom" placeholder="Custom category name" value="${editing&&editing.category&&!moneyCats(type).includes(editing.category)?esc(editing.category):''}" ${editing&&editing.category&&!moneyCats(type).includes(editing.category)?'':'hidden'}>
  <label>Name</label><input id="fName" placeholder="e.g. EB bill" value="${editing?esc(editing.name):''}"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric" value="${editing?esc(editing.amount):''}">
  <label>Date</label><input id="fDate" type="date" value="${editing&&editing.date?esc(editing.date):localToday()}">
  <label><input id="fEmi" type="checkbox" style="width:auto" ${editing&&editing.emi?'checked':''}> Monthly EMI</label>`
@@ -407,16 +453,65 @@ function openAdd(kind,editId){
  <label>Category</label><select id="fBillCat">${BILL_CATS.map(c=>`<option ${editing&&editing.category===c?'selected':''}>${c}</option>`).join('')}</select>
  <label>Remind before due</label><select id="fBillRemind">${[0,1,3,7].map(d=>`<option value="${d}" ${editing&&+editing.remindDays===d?'selected':''}>${d===0?'On due day':d+' day(s) before'}</option>`).join('')}</select>
  <p class="hint">Marking paid will ask before adding an expense entry, so money is never counted twice.</p>`
- :`<label>Name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="${kind==='people'?'e.g. Harini':kind==='medical'?'e.g. Harini — doctor visit':'e.g. Harini — school fees'}"><label>Note</label><input id="fNote" value="${editing?esc(editing.note||''):''}" placeholder="${kind==='people'?'e.g. Daughter · phone · blood group':'e.g. date and details'}">`}
+ :kind==='people'?`<label>Name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="e.g. Harini">
+ <label>Relation</label><input id="fRelation" value="${editing?esc(editing.relation||''):''}" placeholder="e.g. Daughter / Wife / Mother">
+ <label>Date of birth</label><input id="fDob" type="date" value="${editing?esc(editing.dob||''):''}">
+ <label>Phone number</label><input id="fPhone" type="tel" inputmode="tel" value="${editing?esc(editing.phone||''):''}" placeholder="e.g. 98XXXXXXXX">
+ <label>Blood group</label><select id="fBlood"><option value="">Select blood group</option>${['A+','A-','B+','B-','O+','O-','AB+','AB-','Unknown'].map(g=>`<option ${editing&&editing.bloodGroup===g?'selected':''}>${g}</option>`).join('')}</select>
+ <label>Emergency contact</label><input id="fEmergency" value="${editing?esc(editing.emergency||''):''}" placeholder="Name and phone">
+ <label>Note</label><textarea id="fNote" rows="2" placeholder="Anything useful">${editing?esc(editing.note||''):''}</textarea>`
+ :kind==='medical'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):'Family')}
+ <label>Title / reason</label><input id="fName" value="${editing?esc(medTitle(editing)):''}" placeholder="e.g. Fever — doctor visit">
+ <label>Date</label><input id="fMedDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
+ <label>Doctor / hospital</label><input id="fDoctor" value="${editing?esc(editing.doctor||''):''}" placeholder="e.g. Dr Ravikanth, Kanchipuram">
+ <label>Medicine &amp; duration</label><textarea id="fMedicine" rows="2" placeholder="e.g. Paracetamol 500mg — 3 days, morning &amp; night">${editing?esc(editing.medicine||''):''}</textarea>
+ <label>Next visit date</label><input id="fNextVisit" type="date" value="${editing?esc(editing.nextVisit||''):''}">
+ <label>Allergy / important note</label><input id="fAllergy" value="${editing?esc(editing.allergy||''):''}" placeholder="e.g. Penicillin allergy">
+ <p class="hint big-hint">Prescription / report (optional): choose from phone to upload to Drive, or paste a Drive link below.</p>
+ ${editing&&docLink(editing)?`<p class="fileinfo">📎 Saved attachment: ${esc(editing.fileName||'Open link')} — <a href="${esc(docLink(editing))}" target="_blank" rel="noopener" style="color:#f2c14e">Open</a>. Choosing a new file replaces it.</p>`:''}
+ <div class="uploadgrid">
+ <label class="uploadbtn" for="fFile" id="docPick">📁<b>Choose file</b><small>Prescription / report</small></label>
+ <label class="uploadbtn" for="fCamera" id="docCamera">📷<b>Take photo</b><small>Use camera now</small></label></div>
+ <input class="fileinput" id="fFile" type="file" accept="*/*">
+ <input class="fileinput" id="fCamera" type="file" accept="image/*" capture="environment">
+ <p id="fFileInfo" class="fileinfo" role="status" aria-live="polite">No file chosen. You can save without an attachment.</p>
+ <button type="button" class="ghost" id="fFileRemove" hidden>Remove chosen file</button>
+ <label>Or paste Google Drive link (optional)</label>
+ <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
+ <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
+ <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`
+ :`<label>Child</label>${memberSelect('fChild',editing?(editing.child||''):'Harini')}
+ <label>Title</label><input id="fName" value="${editing?esc(schoolTitle(editing)):''}" placeholder="e.g. Term fees / Maths exam">
+ <label>School name</label><input id="fSchool" value="${editing?esc(editing.school||''):''}" placeholder="School name">
+ <label>Class</label><input id="fClass" value="${editing?esc(editing.className||''):''}" placeholder="e.g. 2nd standard">
+ <label>Fee amount ₹ (optional)</label><input id="fFeeAmt" type="number" inputmode="numeric" value="${editing?esc(editing.feeAmount||''):''}">
+ <label>Fee due date</label><input id="fFeeDue" type="date" value="${editing?esc(editing.feeDueDate||''):''}">
+ <label>Exam date</label><input id="fExam" type="date" value="${editing?esc(editing.examDate||''):''}">
+ <label>Teacher phone</label><input id="fTeacherPhone" type="tel" inputmode="tel" value="${editing?esc(editing.teacherPhone||''):''}">
+ <label>Note</label><textarea id="fNote" rows="2" placeholder="Homework, events, anything useful">${editing?esc(editing.note||''):''}</textarea>`}
  <div class="sheetfoot"><button class="primary" id="fSave">${editing?'Save changes':'Save'}</button><button class="ghost" id="fCancel">Cancel</button></div></div>`;
  sheet.hidden=false;document.body.classList.add('sheetopen');const panel=sheet.querySelector('.panel');if(panel)panel.scrollTop=0;prepareDrive();
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('fCancel').onclick=close;
- if(kind==='money'){const e=document.getElementById('segE'),i=document.getElementById('segI');
-  e.onclick=()=>{type='expense';e.classList.add('on');i.classList.remove('on')};
-  i.onclick=()=>{type='income';i.classList.add('on');e.classList.remove('on')}}
+ if(kind==='money'){const e=document.getElementById('segE'),i=document.getElementById('segI'),
+   catSel=document.getElementById('fCategory'),catCustom=document.getElementById('fCategoryCustom'),
+   catLabel=document.getElementById('fCatLabel'),nameEl=document.getElementById('fName');
+  const fillCats=()=>{const cur=catSel.value==='__custom'?catCustom.value.trim():catSel.value;
+   catLabel.textContent=(type==='income'?'Income':'Expense')+' category';
+   catSel.innerHTML='<option value="">Select '+type+' category</option>'+moneyCats(type).map(c=>'<option>'+esc(c)+'</option>').join('')+'<option value="__custom">Custom category…</option>';
+   if(cur&&moneyCats(type).includes(cur))catSel.value=cur;
+   else if(cur){catSel.value='__custom';catCustom.value=cur}
+   catCustom.hidden=catSel.value!=='__custom'};
+  catSel.onchange=()=>{catCustom.hidden=catSel.value!=='__custom';
+   if(catSel.value&&catSel.value!=='__custom'&&(!nameEl.value.trim()||[...INCOME_CATS,...EXPENSE_CATS].includes(nameEl.value.trim())))nameEl.value=catSel.value;
+   if(!catCustom.hidden)catCustom.focus()};
+  e.onclick=()=>{type='expense';e.classList.add('on');i.classList.remove('on');fillCats()};
+  i.onclick=()=>{type='income';i.classList.add('on');e.classList.remove('on');fillCats()}}
  let chosenFile=null;
- if(kind==='docs'){
+ [['fMember'],['fChild']].forEach(([id])=>{const sel=document.getElementById(id),cust=document.getElementById(id+'Custom');
+  if(sel&&cust){if(sel.value==='Other')cust.hidden=false;
+   sel.onchange=()=>{cust.hidden=sel.value!=='Other';if(!cust.hidden)cust.focus()}}});
+ if(kind==='docs'||kind==='medical'){
   const fi=document.getElementById('fFile'),fc=document.getElementById('fCamera'),
    info=document.getElementById('fFileInfo'),rm=document.getElementById('fFileRemove'),
    saveBtn=document.getElementById('fSave');
@@ -424,9 +519,10 @@ function openAdd(kind,editId){
    info.textContent=chosenFile?('Chosen: '+chosenFile.name+' ('+fmtSize(chosenFile.size)+') — will upload to your Google Drive.')
     :'No file chosen. PDF, photo or any file from your phone.';
    rm.hidden=!chosenFile;
-   saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':'Save document';
+   saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':(kind==='medical'?'Save medical record':'Save document');
    const nm=document.getElementById('fName');
-   if(chosenFile&&!nm.value.trim())nm.value=chosenFile.name.replace(/\.[^.]+$/,'')};
+   if(kind==='docs'&&chosenFile&&!nm.value.trim())nm.value=chosenFile.name.replace(/\.[^.]+$/,'')};
+  if(kind==='docs'){
   const ownerSel=document.getElementById('fOwner'),ownerCustom=document.getElementById('fOwnerCustom');
   if(editing&&editing.owner&&!OWNERS.includes(editing.owner))ownerSel.value='Other';
   ownerSel.onchange=()=>{ownerCustom.hidden=ownerSel.value!=='Other';if(!ownerCustom.hidden)ownerCustom.focus()};
@@ -434,13 +530,13 @@ function openAdd(kind,editId){
   typeSel.onchange=()=>{const t=typeSel.value;
    if(t&&t!=='Other'){nameInput.value=t;nameInput.placeholder='e.g. Aadhaar card'}
    else if(t==='Other'){if(DOC_TYPES.includes(nameInput.value.trim()))nameInput.value='';
-    nameInput.placeholder='Type document name';nameInput.focus()}};
+    nameInput.placeholder='Type document name';nameInput.focus()}};}
   const st=document.getElementById('docStatus');
   document.getElementById('docPick').addEventListener('click',()=>{fi.value='';info.textContent='Opening phone files… choose one file.';st.textContent=''});
   document.getElementById('docCamera').addEventListener('click',()=>{fc.value='';info.textContent='Opening camera… take photo.';st.textContent=''});
   fi.onchange=()=>setFile(fi.files[0]);fc.onchange=()=>setFile(fc.files[0]);
   rm.onclick=()=>{fi.value='';fc.value='';setFile(null)};
-  saveBtn.textContent='Save document'}
+  saveBtn.textContent=kind==='medical'?'Save medical record':'Save document'}
  function saveDocument(){
   const nameEl=document.getElementById('fName');
   let name=nameEl.value.trim();
@@ -482,11 +578,53 @@ function openAdd(kind,editId){
     ?'Google sign-in is ready now. Tap Upload again.':friendlyDriveError(e);
    status.textContent=msg+' Tap Upload to retry, or remove the file and save link/note only.';
    toast('Upload failed')})}
+ function memberValue(id){let v=document.getElementById(id).value;
+  if(v==='Other')v=document.getElementById(id+'Custom').value.trim()||'Other';return v}
+ function saveMedical(){
+  const title=document.getElementById('fName').value.trim();
+  if(!title)return toast('Enter title / reason');
+  const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
+  if(linkRaw&&!link)return toast('Enter a valid link');
+  const vals={name:title,title,member:memberValue('fMember'),
+   date:document.getElementById('fMedDate').value||'',doctor:document.getElementById('fDoctor').value.trim(),
+   medicine:document.getElementById('fMedicine').value.trim(),nextVisit:document.getElementById('fNextVisit').value||'',
+   allergy:document.getElementById('fAllergy').value.trim(),note:document.getElementById('fNote').value.trim()};
+  if(!chosenFile){
+   if(editing){const linkChanged=link!==docLink(editing);Object.assign(editing,vals);
+    if(linkChanged){editing.link=link;editing.driveLink=link;editing.driveFileId=parseDriveId(link)||'';
+     if(!editing.driveFileId)editing.fileName=''}
+    save();close();render();toast('Medical record updated ✓');return}
+   db.medical.unshift({id:uid(),...vals,link,driveLink:link,driveFileId:parseDriveId(link)||'',createdAt:Date.now()});
+   save();close();render();toast('Medical record saved ✓');return}
+  const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
+  btn.disabled=true;btn.textContent='Opening Google sign-in…';
+  status.textContent='Opening Google sign-in… choose your account. If Google shows origin error for '+location.origin+', that origin must be added in Google Cloud Console.';
+  let tokenPromise;
+  try{tokenPromise=ensureTokenFromTap()}
+  catch(e){btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   status.textContent='Google sign-in is ready now. Tap Upload again.';return}
+  tokenPromise.then(async()=>{
+   btn.textContent='Uploading to Google Drive…';status.textContent='Uploading '+chosenFile.name+' to your Google Drive…';
+   const meta=await uploadDocumentToDrive(chosenFile);
+   const att={link:meta.webViewLink||link,driveLink:meta.webViewLink||'',driveFileId:meta.id,
+    fileName:meta.name||chosenFile.name,mimeType:meta.mimeType||chosenFile.type||'',size:+meta.size||chosenFile.size||0,uploadedAt:Date.now()};
+   if(editing)Object.assign(editing,vals,att);
+   else db.medical.unshift({id:uid(),...vals,...att,createdAt:Date.now()});
+   save();close();render();toast('Medical record saved ✓ Attachment in Google Drive')})
+  .catch(e=>{btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   const msg=String(e&&e.message||e).includes('gis_just_loaded')
+    ?'Google sign-in is ready now. Tap Upload again.':friendlyDriveError(e);
+   status.textContent=msg+' Tap Upload to retry, or remove the file and save without attachment.';
+   toast('Upload failed')})}
  document.getElementById('fSave').onclick=()=>{
   if(kind==='docs'){saveDocument();return}
+  if(kind==='medical'){saveMedical();return}
   const name=document.getElementById('fName').value.trim();if(!name)return toast('Enter name');
   if(kind==='money'){const amt=+document.getElementById('fAmt').value;if(!(amt>0))return toast('Enter amount more than 0');
-   const vals={type,name,amount:amt,date:document.getElementById('fDate').value||localToday(),emi:document.getElementById('fEmi').checked,dueDay:+document.getElementById('fDate').value.slice(8)||1};
+   let category=document.getElementById('fCategory').value;
+   if(category==='__custom')category=document.getElementById('fCategoryCustom').value.trim();
+   const vals={type,name,category,amount:amt,date:document.getElementById('fDate').value||localToday(),
+    emi:document.getElementById('fEmi').checked||/loan EMI/i.test(category),dueDay:+document.getElementById('fDate').value.slice(8)||1};
    if(editing)Object.assign(editing,vals);else db.money.push({id:uid(),...vals})}
   else if(kind==='reminders'){const vals={name,when:document.getElementById('fNote').value.trim(),
     date:document.getElementById('fRemDate').value,time:document.getElementById('fRemTime').value,
@@ -497,6 +635,17 @@ function openAdd(kind,editId){
    const vals={name,amount:amt,dueDay:Math.min(31,Math.max(1,+document.getElementById('fDueDay').value||1)),
     category:document.getElementById('fBillCat').value,remindDays:+document.getElementById('fBillRemind').value};
    if(editing)Object.assign(editing,vals);else db.bills.push({id:uid(),...vals,paidMonths:[]})}
+  else if(kind==='people'){const vals={name,relation:document.getElementById('fRelation').value.trim(),
+    dob:document.getElementById('fDob').value||'',phone:document.getElementById('fPhone').value.trim(),
+    bloodGroup:document.getElementById('fBlood').value,emergency:document.getElementById('fEmergency').value.trim(),
+    note:document.getElementById('fNote').value.trim()};
+   if(editing)Object.assign(editing,vals);else db.people.push({id:uid(),...vals})}
+  else if(kind==='school'){const vals={name,title:name,child:memberValue('fChild'),
+    school:document.getElementById('fSchool').value.trim(),className:document.getElementById('fClass').value.trim(),
+    feeAmount:+document.getElementById('fFeeAmt').value||'',feeDueDate:document.getElementById('fFeeDue').value||'',
+    examDate:document.getElementById('fExam').value||'',teacherPhone:document.getElementById('fTeacherPhone').value.trim(),
+    note:document.getElementById('fNote').value.trim()};
+   if(editing)Object.assign(editing,vals);else db.school.unshift({id:uid(),...vals})}
   else{const vals={name,note:document.getElementById('fNote').value.trim()};
    if(editing)Object.assign(editing,vals);else db[kind].push({id:uid(),...vals})}
   save();close();render();toast(editing?'Updated ✓':'Saved ✓')};
@@ -504,7 +653,7 @@ function openAdd(kind,editId){
 function openQuickAdd(){
  const sheet=document.getElementById('sheet');
  const opts=[['money','💰','Money — income / expense'],['bills','🧾','Bill / EMI due date'],['docs','📁','Document'],['reminders','🔔','Reminder'],
-  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical note'],['school','🎒','School note']];
+  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['school','🎒','School note']];
  sheet.innerHTML=`<div class="panel"><h2>Add…</h2><div class="quickgrid">
  ${opts.map(o=>`<button type="button" class="quickbtn" data-quick="${o[0]}"><span>${o[1]}</span>${o[2]}</button>`).join('')}</div>
  <button class="ghost" id="quickCancel">Cancel</button></div>`;
@@ -549,7 +698,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:13,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:14,exportedAt:new Date().toISOString(),data:clone(db)}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ');
@@ -567,7 +716,7 @@ function mergeBackup(raw){
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock; // never let a restore change this phone's PIN
   if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=13;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=14;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
