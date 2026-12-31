@@ -1,32 +1,27 @@
 'use strict';
 const KEY='familyOneV1';
-const seed={version:5,settings:{familyName:'Seenu family'},
-money:[
-{id:'m1',type:'income',name:'TATA credit',amount:69992,date:'2026-12-31'},
-{id:'m2',type:'income',name:'Olympia Opaline rent',amount:17600,date:'2026-12-31'},
-{id:'m3',type:'income',name:'Car shed Saravana Avenue',amount:10000,date:'2026-12-31'},
-{id:'m4',type:'expense',name:'SBI home loan EMI',amount:28500,date:'2026-12-31',emi:true,dueDay:1},
-{id:'m5',type:'expense',name:'Indian Bank car EMI',amount:17833,date:'2026-12-31',emi:true,dueDay:1},
-{id:'m6',type:'expense',name:'Tata Capital EMI',amount:12450,date:'2026-12-03',emi:true,dueDay:3},
-{id:'m7',type:'expense',name:'Axis personal loan EMI',amount:8279,date:'2026-12-05',emi:true,dueDay:5},
-{id:'m8',type:'expense',name:'MyGate maintenance',amount:3500,date:'2026-12-16'},
-{id:'m9',type:'expense',name:'Tata AIA premium',amount:3223,date:'2026-12-11'}],
-people:[{id:'p1',name:'Seenu',note:'Father'},{id:'p2',name:'Yasodha',note:'Mother'},
-{id:'p3',name:'Harini',note:'7 years · Class 2'},{id:'p4',name:'Pranava Vel',note:'1 year'}],
-docs:[{id:'d1',name:'Car RC / Insurance',note:'Insurance expiry 25 Jun 2027'},
-{id:'d2',name:'House papers',note:'Drive link add later'},{id:'d3',name:'Aadhaar / PAN',note:'Private, family only'}],
-reminders:[{id:'r1',name:'Harini leg ointment',when:'Daily 9:00 PM',done:false},
-{id:'r2',name:'Harini English words',when:'Daily 10:30 AM',done:false},
-{id:'r3',name:'Tata Capital EMI ₹12,450',when:'3rd monthly',done:false},
-{id:'r4',name:'Axis EMI ₹8,279',when:'5th monthly',done:false}],
-medical:[{id:'md1',name:'Harini',note:'Leg ointment nightly 9 PM'}],
-school:[{id:'s1',name:'Harini Class 2',note:'5 English words daily · Bharatanatyam · drawing'}]};
+const COLLECTIONS=['money','people','docs','reminders','medical','school'];
+// v6: no hardcoded seed/sample data. New users start completely empty.
+// Known seed ids shipped in v1-v5, removed on migration; user-added
+// records (timestamp uids) are always preserved.
+const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
+people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
+reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1']};
+const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
+const emptyDb=()=>({version:6,settings:{familyName:''},money:[],people:[],
+docs:[],reminders:[],medical:[],school:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
-let db;try{db=JSON.parse(localStorage.getItem(KEY))||clone(seed)}catch{db=clone(seed)}
-for(const k of Object.keys(seed)) if(!Array.isArray(db[k])&&k!=='version'&&k!=='settings')db[k]=clone(seed[k]);
-if(!db.settings||typeof db.settings!=='object')db.settings=clone(seed.settings);
-if(!String(db.settings.familyName||'').trim())db.settings.familyName='Seenu family';
-db.version=5;
+let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
+if(!db||typeof db!=='object'||Array.isArray(db))db=emptyDb();
+let removedSeeds=0;
+for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
+ const before=db[k].length;
+ db[k]=db[k].filter(x=>x&&typeof x==='object'&&!isSeed(k,x));
+ removedSeeds+=before-db[k].length}
+if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
+if(removedSeeds>0)db.settings.seedsRemovedV6=true;
+db.settings.familyName=String(db.settings.familyName||'').trim();
+db.version=6;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -35,7 +30,7 @@ let screen='home';
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings']];
 const totals=()=>{let i=0,e=0;db.money.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;setTimeout(()=>el.hidden=true,2200)}
-function rows(list,fn){return list.length?list.map(fn).join(''):'<div class="row">Nothing yet</div>'}
+function rows(list,fn,empty){return list.length?list.map(fn).join(''):`<div class="row empty">${empty||'Nothing yet — tap Add above'}</div>`}
 function render(){
  document.getElementById('subtitle').textContent=screens.find(s=>s[0]===screen)[2];
  const t=totals(),app=document.getElementById('app');let h='';
@@ -43,37 +38,35 @@ function render(){
   const emi=db.money.filter(m=>m.emi),emiTotal=emi.reduce((a,m)=>a+ +m.amount,0);
   const nextRem=db.reminders.find(r=>!r.done);
   const card=(go,icon,title,line1,line2)=>`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
-  h=`<div class="greet"><b>Welcome, ${esc(db.settings.familyName)}</b><span>Everything for your home, in one place.</span></div>
+  h=`<div class="greet"><b>Welcome${db.settings.familyName?', '+esc(db.settings.familyName):''}</b><span>Everything for your home, in one place.</span></div>
   ${nextRem?`<button class="nexttoday" data-go="reminders"><span>Next today</span><b>${esc(nextRem.name)} · ${esc(nextRem.when)}</b><em>›</em></button>`:''}
   <h3 class="allcards">All cards</h3>
   <div class="cards">
   ${card('money','💰','Money',`Balance ${fmt(t.b)} this month`,`Income ${fmt(t.i)} · Expense ${fmt(t.e)}`)}
-  ${card('family','👨‍👩‍👧‍👦','Family',db.people.map(x=>esc(x.name)).slice(0,4).join(' · '),`${db.people.length} members`)}
-  ${card('docs','📁','Documents','Aadhaar, RC, house papers',`${db.docs.length} documents saved`)}
+  ${card('family','👨‍👩‍👧‍👦','Family',db.people.length?db.people.map(x=>esc(x.name)).slice(0,4).join(' · '):'No members yet',db.people.length?`${db.people.length} members`:'Tap to add family')}
+  ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
-  ${card('medical','🏥','Medical','Records & emergency card',db.medical[0]?esc(db.medical[0].name)+' — '+esc(db.medical[0].note):'No notes yet')}
-  ${card('school','🎒','School',db.school[0]?esc(db.school[0].name):'No notes yet',db.school[0]?esc(db.school[0].note):'Homework · Fees · Words')}
-  <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${emi.length} EMIs · ${fmt(emiTotal)} monthly · Next EMI due day ${Math.min(...emi.map(m=>m.dueDay||31))}</small></span><em>Pay ›</em></button>
+  ${card('medical','🏥','Medical',db.medical[0]?esc(db.medical[0].name):'No notes yet',db.medical[0]?esc(db.medical[0].note):'Tap to add medical note')}
+  ${card('school','🎒','School',db.school[0]?esc(db.school[0].name):'No notes yet',db.school[0]?esc(db.school[0].note):'Tap to add school note')}
+  <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${emi.length?emi.length+' EMIs · '+fmt(emiTotal)+' monthly · Next EMI due day '+Math.min(...emi.map(m=>m.dueDay||31)):'No EMI yet · Tap to add'}</small></span><em>Pay ›</em></button>
   </div>`}
  if(screen==='money'){h=`<div class="hero"><small>Balance</small><b>${fmt(t.b)}</b><span>Income ${fmt(t.i)} · Expense ${fmt(t.e)}</span></div>
  <button class="primary" data-add="money">+ Add income / expense</button><h3>EMI list</h3>
- ${rows(db.money.filter(m=>m.emi),m=>`<div class="row"><span>${esc(m.name)}<small>Due day ${m.dueDay||'-'} monthly</small></span><em>${fmt(m.amount)}</em></div>`)}
- <h3>All entries (tap to delete)</h3>${rows([...db.money].reverse(),m=>`<button class="row" data-del-money="${m.id}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date)}</small></span><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>`)}`}
+ ${rows(db.money.filter(m=>m.emi),m=>`<div class="row"><span>${esc(m.name)}<small>Due day ${m.dueDay||'-'} monthly</small></span><em>${fmt(m.amount)}</em></div>`,'No EMI yet — tap Add above and tick Monthly EMI')}
+ <h3>All entries (tap to delete)</h3>${rows([...db.money].reverse(),m=>`<button class="row" data-del-money="${m.id}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date)}</small></span><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>`,'No entries yet — tap Add above')}`}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>`+
-  rows(db.people,p=>`<div class="person"><i>${esc(p.name[0]||'?')}</i><div><b>${esc(p.name)}</b><span>${esc(p.note)}</span></div></div>`)+
-  `<div class="alert">🚨 Emergency: keep family phone numbers here later.</div>`}
+  rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0])}</i><div><b>${esc(p.name)}</b><span>${esc(p.note)}</span></div></div>`,'No family members yet — tap Add above')}
  if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>`+
-  rows(db.docs,d=>`<div class="row"><span>📄 ${esc(d.name)}<small>${esc(d.note)}</small></span><em>›</em></div>`)+
-  `<div class="alert">Private. Only family. Files stay in Drive, link can be saved in note.</div>`}
+  rows(db.docs,d=>`<div class="row"><span>📄 ${esc(d.name)}<small>${esc(d.note)}</small></span><em>›</em></div>`,'No documents yet — tap Add above')}
  if(screen==='reminders'){h=`<button class="primary" data-add="reminders">+ Add reminder</button>`+
-  rows(db.reminders,r=>`<button class="row ${r.done?'done':''}" data-toggle="${r.id}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(r.when)}</small></span><em>${r.done?'Done':'Tap done'}</em></button>`)}
+  rows(db.reminders,r=>`<button class="row ${r.done?'done':''}" data-toggle="${r.id}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(r.when)}</small></span><em>${r.done?'Done':'Tap done'}</em></button>`,'No reminders yet — tap Add above')}
  if(screen==='medical'){h=`<button class="primary" data-add="medical">+ Add medical note</button>`+
-  rows(db.medical,m=>`<div class="row"><span>🏥 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`)}
+  rows(db.medical,m=>`<div class="row"><span>🏥 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`,'No medical notes yet — tap Add above')}
  if(screen==='school'){h=`<button class="primary" data-add="school">+ Add school note</button>`+
-  rows(db.school,m=>`<div class="row"><span>🎒 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`)}
+  rows(db.school,m=>`<div class="row"><span>🎒 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`,'No school notes yet — tap Add above')}
  if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
- <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="Seenu family">
+ <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
  <button class="primary" id="saveSettings">Save settings</button>
  <p>Saved on this phone and included in backup.</p></div>
  <div class="settingsbox"><h3>☁️ Google Drive backup</h3>
@@ -106,7 +99,7 @@ function render(){
 
 save();render();prepareDrive();toast('Deleted')}});
  const saveSettings=document.getElementById('saveSettings');
- if(saveSettings)saveSettings.onclick=()=>{const v=document.getElementById('familyName').value.trim();if(!v)return toast('Enter family name');db.settings.familyName=v;
+ if(saveSettings)saveSettings.onclick=()=>{db.settings.familyName=document.getElementById('familyName').value.trim();
 
 save();render();toast('Settings saved ✓')};
  const settingsBackup=document.getElementById('settingsBackup');
@@ -176,20 +169,20 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:5,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:6,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
  let added=0;
- for(const k of['money','people','docs','reminders','medical','school'])if(Array.isArray(incoming[k])){
+ for(const k of COLLECTIONS)if(Array.isArray(incoming[k])){
   if(!Array.isArray(db[k]))db[k]=[];
   const ids=new Set(db[k].map(x=>x&&x.id));
-  incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!ids.has(x.id)){db[k].push(x);added++}})}
+  incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
  if(incoming.settings&&String(incoming.settings.familyName||'').trim())
   db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
- for(const k of Object.keys(incoming))if(!(k in db))db[k]=incoming[k];
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=6;
  return added}
-const recordCount=()=>['money','people','docs','reminders','medical','school'].reduce((a,k)=>a+(db[k]?.length||0),0);
+const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
 let gisPromise=null;
 function loadGis(){
  if(window.google?.accounts?.oauth2)return Promise.resolve();
@@ -284,7 +277,7 @@ async function runDriveBackup(){
  if(navigator.onLine===false){driveState.pendingSync=true;saveDriveState();setDriveMsg('Offline — backup pending, will retry.');return false}
  driveBusy=true;setDriveMsg('');
  try{
-  if(recordCount()===0){ // empty-phone guard: never overwrite a full Drive backup
+  if(recordCount()===0&&!db.settings.seedsRemovedV6){ // empty-phone guard: never overwrite a full Drive backup (unless seeds were intentionally removed in v6)
    const txt=await downloadDriveBackup().catch(()=>null);
    if(txt){setDriveMsg('This phone is empty but Drive has a backup. Tap Restore — nothing overwritten.');return false}}
   await uploadDriveBackup();
