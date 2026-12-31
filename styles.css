@@ -198,8 +198,4 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .remdots{display:flex;gap:4px;align-items:center;min-height:8px}
 .remdots button{width:7px;height:7px;min-height:7px;border:0;border-radius:999px;padding:0;background:#527a72}
 .remdots button.on{width:16px;background:#f2c14e}
-.remprogress{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(242,193,78,.18)}
-.remprogress i{display:block;height:100%;width:0;background:#f2c14e}
-.remprogress i.run{animation:remload 4s linear forwards}
-@keyframes remload{from{width:0}to{width:100%}}
-@media (prefers-reduced-motion:reduce){.remtext.slidein,.remprogress i.run{animation:none}}
+@media (prefers-reduced-motion:reduce){.remtext.slidein{animation:none}}

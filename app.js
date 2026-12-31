@@ -1,6 +1,7 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
+// v28: compact Home slider without gold progress line (auto-rotate kept).
 // v27: ONE compact Home slider for medical/bills/reminders/docs/homework/school alerts.
 // v26: face/biometric unlock (WebAuthn Face ID/Touch ID + Android BiometricPrompt), PIN fallback.
 // v25: compact auto-rotating reminder slides on Home (4 sec, swipe/touch-pause).
@@ -45,7 +46,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:27,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:28,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -66,7 +67,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=27;
+db.version=28;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -156,7 +157,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v27';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v28';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -806,7 +807,6 @@ function reminderSlidesHtml(list){
     `<button type="button" data-rem-dot="${i}" class="${i===remSlideIdx?'on':''}"
      aria-label="Alert ${i+1} of ${list.length}"></button>`).join('')}</span>
   </span>
-  <span class="remprogress" aria-hidden="true"><i id="remProgress"></i></span>
  </div>`;
 }
 function stopReminderSlides(){if(remSlideTimer){clearTimeout(remSlideTimer);remSlideTimer=null}}
@@ -815,9 +815,6 @@ function startReminderSlides(){
  const strip=document.getElementById('remStrip');
  if(!strip||screen!=='home')return;
  const list=homeSlides();if(list.length<2)return;
- const bar=document.getElementById('remProgress');
- if(bar){bar.classList.remove('run');void bar.offsetWidth;
-  if(!remSlidePaused&&!document.hidden)bar.classList.add('run')}
  if(remSlidePaused||document.hidden||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
  remSlideTimer=setTimeout(()=>showReminderSlide(remSlideIdx+1),4000);
 }
@@ -845,8 +842,7 @@ function showReminderSlide(next){
 function bindReminderSlides(){
  const strip=document.getElementById('remStrip');
  if(!strip){stopReminderSlides();return}
- const pause=()=>{remSlidePaused=true;stopReminderSlides();
-  const bar=document.getElementById('remProgress');if(bar)bar.classList.remove('run')};
+ const pause=()=>{remSlidePaused=true;stopReminderSlides()};
  const resume=()=>{remSlidePaused=false;startReminderSlides()};
  strip.addEventListener('pointerdown',e=>{remSlideTouchX=e.clientX;pause()});
  strip.addEventListener('pointerup',e=>{
@@ -1019,7 +1015,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v27 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v28 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1187,7 +1183,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v27</p></div>`}
+ <p class="footer">Family One v28</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -2313,7 +2309,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:27,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:28,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2345,7 +2341,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=27;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=28;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
