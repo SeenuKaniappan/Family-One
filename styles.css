@@ -199,3 +199,8 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .remdots button{width:7px;height:7px;min-height:7px;border:0;border-radius:999px;padding:0;background:#527a72}
 .remdots button.on{width:16px;background:#f2c14e}
 @media (prefers-reduced-motion:reduce){.remtext.slidein{animation:none}}
+
+#updateBanner{position:fixed;top:calc(64px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+ z-index:40;background:#f2c14e;color:#231a00;border:0;border-radius:999px;padding:12px 18px;
+ font-weight:900;font-size:15px;box-shadow:0 6px 24px rgba(0,0,0,.45);max-width:94vw;cursor:pointer}
+#updateBanner[hidden]{display:none!important}

@@ -1,5 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
+const APP_VERSION=34; // v34: auto-update check (version.json) for home-screen bookmark/PWA
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
 // v31: Allow Drive folder access (drive.metadata.readonly + drive.file) so manually created Drive folders sync.
 // v29: Drive-to-app sync (Family One subfolders=sections, files=records by Drive id).
@@ -48,7 +49,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:33,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:34,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -69,7 +70,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=33;
+db.version=34;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -159,7 +160,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v33';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v34';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1036,7 +1037,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v33 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v34 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1212,13 +1213,17 @@ function render(){
  <p id="masterStatus" role="status" aria-live="polite" class="hint">No file chosen yet. Excel and CSV both work in the app.</p>
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
+ <div class="settingsbox"><h3>🔄 App update</h3>
+ <p>Current version: <b>Family One v34</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
+ <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
  <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
  ${installPrompt&&!isStandalone()?'<button type="button" class="primary" id="installNow2">Install app</button>':''}
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v33</p></div>`}
+ <p class="footer">Family One v34</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1318,6 +1323,7 @@ function render(){
   else toast('Use Share ⬆️ → Add to Home Screen')};
  const in1=document.getElementById('installNow');if(in1)in1.onclick=doInstall;
  const in2=document.getElementById('installNow2');if(in2)in2.onclick=doInstall;
+ const cu=document.getElementById('checkUpdate');if(cu)cu.onclick=()=>checkForUpdate(true);
  const sg=document.getElementById('showGuide');if(sg)sg.onclick=()=>{db.settings.onboardDone=false;db.settings.installDismissed=false;save();screen='home';render();toast('Guide shown on Home')};
  const ds=document.getElementById('docSearch');
  const applyDocFilter=()=>{const shown=applyRowFilter('#docList','owner',docOwnerFilter,searchQ.docs||'','docNoMatch');
@@ -2363,7 +2369,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:33,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:34,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2395,7 +2401,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=33;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=34;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
@@ -3049,4 +3055,52 @@ window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBac
 saveLocal();render();appReady=true;initSyncIfNeeded();checkNotifications();armAutoLock();if(db.settings.lock)lockApp();
 if(driveState.connected&&driveState.pendingSync)scheduleDriveAuto(); // retry pending backup on open
 scheduleDriveToAppScan('open'); // throttled Drive -> app scan on open
+// ---- v34: auto-update for home-screen bookmark / PWA ----
+// Problem: bookmark kept opening old cached version; user had to paste ?v=N link.
+// Fix: version.json (network, no-cache) checked on open + when app regains focus;
+// if server version > APP_VERSION, show tap-to-update banner. Tap clears caches,
+// unregisters old service worker and reloads ?v=new. localStorage data untouched.
+let updateInfo=null,updateChecking=false,lastUpdateCheck=0;
+function updateStatusText(){if(updateInfo&&updateInfo.version>APP_VERSION)
+  return '🆕 Update available: Family One v'+updateInfo.version+' (you have v'+APP_VERSION+'). Tap Check for update / the banner to update. Data is kept.';
+ return '✅ You are on the latest version (v'+APP_VERSION+'), or no update found yet.'}
+function showUpdateBanner(){if(!updateInfo||updateInfo.version<=APP_VERSION)return;
+ let b=document.getElementById('updateBanner');
+ if(!b){b=document.createElement('button');b.type='button';b.id='updateBanner';
+  b.setAttribute('aria-label','Update Family One');document.body.appendChild(b);
+  b.onclick=()=>applyUpdate()}
+ b.textContent='🆕 Update available — Family One v'+updateInfo.version+' · Tap to update (data kept)';
+ b.hidden=false}
+async function checkForUpdate(manual){const now=Date.now();
+ if(updateChecking)return updateInfo;
+ if(!manual&&now-lastUpdateCheck<60000)return updateInfo; // throttle focus checks
+ updateChecking=true;lastUpdateCheck=now;
+ const st=document.getElementById('updateStatus');
+ if(manual&&st)st.textContent='Checking for update…';
+ try{const r=await fetch('version.json?t='+now,{cache:'no-store'});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const j=await r.json();const v=parseInt(j&&j.version,10);
+  if(v>APP_VERSION){updateInfo={version:v};showUpdateBanner();
+   if(st)st.textContent=updateStatusText();
+   if(manual)toast('🆕 Update available v'+v+' — tap the banner to update')}
+  else{updateInfo=null;const b=document.getElementById('updateBanner');if(b)b.hidden=true;
+   if(st)st.textContent='✅ You are on the latest version (v'+APP_VERSION+').';
+   if(manual)toast('✅ Latest version v'+APP_VERSION)}}
+ catch(e){if(st)st.textContent='Could not check for update (offline?). You are on v'+APP_VERSION+'.';
+  if(manual)toast('Could not check for update — check internet')}
+ finally{updateChecking=false}
+ return updateInfo}
+async function applyUpdate(){const v=updateInfo&&updateInfo.version;
+ toast('Updating Family One… data is kept');
+ try{if(window.caches){const ks=await caches.keys();
+   await Promise.all(ks.map(k=>caches.delete(k)))}}catch(e){}
+ try{if('serviceWorker'in navigator){const regs=await navigator.serviceWorker.getRegistrations();
+   await Promise.all(regs.map(r=>r.unregister()))}}catch(e){}
+ const u=new URL(location.href);u.searchParams.set('v',v||APP_VERSION);
+ location.replace(u.toString())}
+window.FamilyOneUpdate={APP_VERSION,checkForUpdate,applyUpdate,getUpdateInfo:()=>updateInfo,
+ _setUpdateInfoForTest:v=>{updateInfo=v?{version:v}:null;showUpdateBanner()}};
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+checkForUpdate(false);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForUpdate(false)});
+window.addEventListener('focus',()=>checkForUpdate(false));
