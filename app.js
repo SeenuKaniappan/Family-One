@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const seed={version:4,settings:{familyName:'Seenu family'},
+const seed={version:5,settings:{familyName:'Seenu family'},
 money:[
 {id:'m1',type:'income',name:'TATA credit',amount:69992,date:'2026-12-31'},
 {id:'m2',type:'income',name:'Olympia Opaline rent',amount:17600,date:'2026-12-31'},
@@ -26,7 +26,7 @@ let db;try{db=JSON.parse(localStorage.getItem(KEY))||clone(seed)}catch{db=clone(
 for(const k of Object.keys(seed)) if(!Array.isArray(db[k])&&k!=='version'&&k!=='settings')db[k]=clone(seed[k]);
 if(!db.settings||typeof db.settings!=='object')db.settings=clone(seed.settings);
 if(!String(db.settings.familyName||'').trim())db.settings.familyName='Seenu family';
-db.version=4;
+db.version=5;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -78,18 +78,18 @@ function render(){
  <p>Saved on this phone and included in backup.</p></div>
  <div class="settingsbox"><h3>☁️ Google Drive backup</h3>
  <p>Backs up <b>everything</b> — money, family, documents, reminders, medical, school and settings — to <b>Family-One-Backup.json</b> in your own Drive. The app can access only files it creates (drive.file).</p>
- <p id="driveStatus">${esc(driveStatusText())}</p>
+ <p id="driveStatus" role="status" aria-live="polite">${esc(driveStatusText())}</p>
  <p id="driveLast">${driveState.lastSyncedAt?'Last backup: '+esc(new Date(driveState.lastSyncedAt).toLocaleString('en-IN')):'Last backup: Not backed up yet'}</p>
  <label class="toggle"><input type="checkbox" id="driveAuto" ${driveState.autoBackupEnabled!==false?'checked':''}> Auto backup after every change</label>
- ${driveState.connected?`<button class="primary" id="driveBackupNow">☁️ Backup now — everything</button>
- <button class="ghost" id="driveRestore">⬆️ Restore from Google Drive</button>
- <button class="ghost" id="driveDisconnect">Disconnect Drive</button>`
- :`<button class="primary" id="driveConnect">Connect Google Drive &amp; backup everything</button>
- <button class="ghost" id="driveRestore">⬆️ Restore from Google Drive</button>`}
+ ${driveState.connected?`<button type="button" class="primary" id="driveBackupNow">☁️ Backup now — everything</button>
+ <button type="button" class="ghost" id="driveRestore">⬆️ Restore from Google Drive</button>
+ <button type="button" class="ghost" id="driveDisconnect">Disconnect Drive</button>`
+ :`<button type="button" class="primary" id="driveConnect">Connect Google Drive &amp; backup everything</button>
+ <button type="button" class="ghost" id="driveRestore">⬆️ Restore from Google Drive</button>`}
  <details><summary>Advanced</summary>
  <label>Custom Google OAuth Client ID (optional)</label>
  <input id="driveClientId" value="${esc(driveState.clientId||'')}" placeholder="Leave blank for built-in">
- <button class="ghost" id="driveClientSave">Save Client ID</button>
+ <button type="button" class="ghost" id="driveClientSave">Save Client ID</button>
  <p>If Google shows an origin error, add this site origin to the OAuth client's Authorized JavaScript origins in Google Cloud Console.</p></details></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>`}
  app.innerHTML=h;
@@ -104,19 +104,20 @@ function render(){
  document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>{const r=db.reminders.find(x=>x.id===b.dataset.toggle);r.done=!r.done;save();render()});
  document.querySelectorAll('[data-del-money]').forEach(b=>b.onclick=()=>{if(confirm('Delete this entry?')){db.money=db.money.filter(x=>x.id!==b.dataset.delMoney);
 
-save();render();toast('Deleted')}});
+save();render();prepareDrive();toast('Deleted')}});
  const saveSettings=document.getElementById('saveSettings');
  if(saveSettings)saveSettings.onclick=()=>{const v=document.getElementById('familyName').value.trim();if(!v)return toast('Enter family name');db.settings.familyName=v;
 
 save();render();toast('Settings saved ✓')};
  const settingsBackup=document.getElementById('settingsBackup');
  if(settingsBackup)settingsBackup.onclick=openFileBackup;
- const dc=document.getElementById('driveConnect');if(dc)dc.onclick=()=>backupAllToDrive();
- const dbn=document.getElementById('driveBackupNow');if(dbn)dbn.onclick=()=>backupAllToDrive();
- const dr=document.getElementById('driveRestore');if(dr)dr.onclick=()=>restoreFromDrive();
+ prepareDrive();
+ const dc=document.getElementById('driveConnect');if(dc)dc.onclick=ev=>backupAllToDrive(ev.currentTarget);
+ const dbn=document.getElementById('driveBackupNow');if(dbn)dbn.onclick=ev=>backupAllToDrive(ev.currentTarget);
+ const dr=document.getElementById('driveRestore');if(dr)dr.onclick=ev=>restoreFromDrive(ev.currentTarget);
  const dd=document.getElementById('driveDisconnect');if(dd)dd.onclick=()=>disconnectDrive();
  const da=document.getElementById('driveAuto');if(da)da.onchange=()=>{driveState.autoBackupEnabled=da.checked;saveDriveState();toast('Auto backup '+(da.checked?'ON':'OFF'));if(da.checked)scheduleDriveAuto();render()};
- const dcs=document.getElementById('driveClientSave');if(dcs)dcs.onclick=()=>{driveState.clientId=document.getElementById('driveClientId').value.trim();driveTokenClient=null;saveDriveState();toast('Client ID saved')};
+ const dcs=document.getElementById('driveClientSave');if(dcs)dcs.onclick=()=>{driveState.clientId=document.getElementById('driveClientId').value.trim();driveTokenClient=null;driveTokenClientFor='';saveDriveState();prepareDrive();toast('Client ID saved')};
 }
 function openAdd(kind){
  const sheet=document.getElementById('sheet');let type='expense';
@@ -156,7 +157,7 @@ function openFileBackup(){
  document.getElementById('imp').onchange=async e=>{try{mergeBackup(JSON.parse(await e.target.files[0].text()));
   save();sheet.hidden=true;render();toast('Backup imported ✓')}catch{toast('Import failed')}};
 }
-document.getElementById('backupBtn').onclick=()=>backupAllToDrive();
+document.getElementById('backupBtn').onclick=ev=>backupAllToDrive(ev.currentTarget);
 
 // ---- Google Drive backup of EVERYTHING (GIS token client, drive.file) ----
 // Same safe pattern as EV Charging Log: no secret in app, token in memory
@@ -175,7 +176,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:4,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:5,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
@@ -189,24 +190,56 @@ function mergeBackup(raw){
  for(const k of Object.keys(incoming))if(!(k in db))db[k]=incoming[k];
  return added}
 const recordCount=()=>['money','people','docs','reminders','medical','school'].reduce((a,k)=>a+(db[k]?.length||0),0);
-function loadGis(){return new Promise((res,rej)=>{
- if(window.google?.accounts?.oauth2)return res();
- const ex=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
- const sc=ex||document.createElement('script'),t=setTimeout(()=>rej(new Error('gis_timeout')),15000);
- sc.addEventListener('load',()=>{clearTimeout(t);res()});
- sc.addEventListener('error',()=>{clearTimeout(t);rej(new Error('gis_load_failed'))});
- if(!ex){sc.src='https://accounts.google.com/gsi/client';sc.async=true;document.head.appendChild(sc)}})}
-function requestDriveToken(interactive){return loadGis().then(()=>new Promise((res,rej)=>{
- if(!window.google?.accounts?.oauth2)return rej(new Error('gis_unavailable'));
+let gisPromise=null;
+function loadGis(){
+ if(window.google?.accounts?.oauth2)return Promise.resolve();
+ if(gisPromise)return gisPromise;
+ gisPromise=new Promise((res,rej)=>{
+  let sc=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+  if(sc&&sc.dataset.failed){sc.remove();sc=null}
+  if(!sc){sc=document.createElement('script');sc.src='https://accounts.google.com/gsi/client';sc.async=true;document.head.appendChild(sc)}
+  const t=setTimeout(()=>{gisPromise=null;rej(new Error('gis_timeout'))},15000);
+  sc.addEventListener('load',()=>{clearTimeout(t);res()},{once:true});
+  sc.addEventListener('error',()=>{clearTimeout(t);sc.dataset.failed='1';gisPromise=null;rej(new Error('gis_load_failed'))},{once:true})});
+ return gisPromise}
+// iPhone Safari blocks the Google popup unless requestAccessToken() runs
+// synchronously inside the tap. So preload GIS + create the token client
+// BEFORE the tap; never await a script load between tap and popup.
+function prepareDrive(){
+ return loadGis().then(()=>{ensureTokenClient();return true}).catch(()=>false)}
+function ensureTokenClient(){
+ if(!window.google?.accounts?.oauth2)return null;
  const cid=driveClientId();
  if(!driveTokenClient||driveTokenClientFor!==cid){
   driveTokenClient=google.accounts.oauth2.initTokenClient({client_id:cid,scope:DRIVE_SCOPE,callback:()=>{},error_callback:()=>{}});
   driveTokenClientFor=cid}
- driveTokenClient.callback=r=>{if(r?.access_token){driveToken=r.access_token;
-   driveTokenExp=Date.now()+(((+r.expires_in)||3600)-60)*1000;res(driveToken)}
-  else rej(new Error(r?.error||'token_failed'))};
- driveTokenClient.error_callback=e=>rej(new Error(e?.type||e?.message||'token_error'));
- driveTokenClient.requestAccessToken({prompt:interactive?'':'none'})}))}
+ return driveTokenClient}
+function driveReady(){return !!ensureTokenClient()}
+function friendlyDriveError(e){
+ const m=String(e?.message||e||'');
+ if(m.includes('popup_failed_to_open'))return 'Google sign-in popup was blocked. Tap Connect again; if Safari asks, allow the popup.';
+ if(m.includes('popup_closed'))return 'Google sign-in was closed before finishing. Tap Connect and choose your account.';
+ if(m.includes('gis_'))return 'Google sign-in could not load (network?). Check internet and tap Connect again.';
+ return 'Google sign-in did not complete ('+m+'). If origin error, add '+location.origin+' to OAuth Authorized JavaScript origins.'}
+function setDriveBusy(btn,label){
+ document.querySelectorAll('#driveConnect,#driveBackupNow,#driveRestore,#backupBtn').forEach(b=>{b.disabled=true});
+ if(btn&&label&&btn.id!=='backupBtn'){btn.dataset.label=btn.textContent;btn.textContent=label}
+ setDriveMsg(label||'Working…')}
+function clearDriveBusy(){
+ document.querySelectorAll('#driveConnect,#driveBackupNow,#driveRestore,#backupBtn').forEach(b=>{b.disabled=false;
+  if(b.dataset.label){b.textContent=b.dataset.label;delete b.dataset.label}})}
+function requestDriveToken(interactive){
+ const client=ensureTokenClient();
+ if(!client){ // not prepared: load now, caller asks user to tap again
+  return prepareDrive().then(ok=>{if(!ok)throw new Error('gis_load_failed');
+   throw new Error('gis_just_loaded')})}
+ return new Promise((res,rej)=>{
+  client.callback=r=>{if(r?.access_token){driveToken=r.access_token;
+    driveTokenExp=Date.now()+(((+r.expires_in)||3600)-60)*1000;res(driveToken)}
+   else rej(new Error(r?.error||'token_failed'))};
+  client.error_callback=e=>rej(new Error(e?.type||e?.message||'token_error'));
+  // Called synchronously from the tap handler when interactive: popup allowed.
+  client.requestAccessToken({prompt:interactive?'':'none'})})}
 async function ensureDriveToken(interactive){
  if(driveToken&&Date.now()<driveTokenExp)return driveToken;
  driveToken='';return requestDriveToken(interactive)}
@@ -265,19 +298,31 @@ function scheduleDriveAuto(){
  if(!driveState.connected||driveState.autoBackupEnabled===false)return;
  driveState.pendingSync=true;saveDriveState();
  clearTimeout(driveTimer);driveTimer=setTimeout(()=>runDriveBackup(),2000)}
-async function backupAllToDrive(){ // Backup button: connect if needed, then backup ALL
+async function backupAllToDrive(btn){ // Backup button: connect if needed, then backup ALL
+ setDriveBusy(btn,'Opening Google sign-in…');toast('Opening Google sign-in…');
  try{
-  if(!driveState.connected){setDriveMsg('Opening Google sign-in…');toast('Choose Google account for Drive backup');
-   await requestDriveToken(true);driveState.connected=true;driveState.pendingSync=true;saveDriveState()}
-  else await ensureDriveToken(false).catch(()=>requestDriveToken(true));
-  driveMsg='';if(screen==='settings')render();
+  if(!driveState.connected){
+   if(!driveReady()){await prepareDrive();
+    setDriveMsg('Google sign-in is ready now. Tap Connect again.');toast('Tap Connect again');return false}
+   await requestDriveToken(true); // synchronous popup from tap
+   driveState.connected=true;driveState.pendingSync=true;saveDriveState()}
+  else if(!(driveToken&&Date.now()<driveTokenExp)){
+   await requestDriveToken(true)} // user tapped: keep popup in gesture
+  driveMsg='';clearDriveBusy();if(screen==='settings')render();
   return await runDriveBackup();
- }catch(e){setDriveMsg('Google sign-in did not complete ('+(e.message||e)+'). If origin error, add '+location.origin+' to OAuth Authorized JavaScript origins.');
-  toast('Drive sign-in not completed');return false}}
-async function restoreFromDrive(){
+ }catch(e){const msg=String(e?.message||e).includes('gis_just_loaded')
+   ?'Google sign-in is ready now. Tap Connect again.':friendlyDriveError(e);
+  setDriveMsg(msg);toast(msg);return false}
+ finally{clearDriveBusy()}}
+async function restoreFromDrive(btn){
+ setDriveBusy(btn,'Opening Google sign-in…');toast('Opening Google sign-in…');
  try{
-  if(!driveState.connected){await requestDriveToken(true);driveState.connected=true;saveDriveState()}
-  else await ensureDriveToken(false).catch(()=>requestDriveToken(true));
+  if(!driveState.connected){
+   if(!driveReady()){await prepareDrive();
+    setDriveMsg('Google sign-in is ready now. Tap Restore again.');toast('Tap Restore again');return}
+   await requestDriveToken(true);driveState.connected=true;saveDriveState()}
+  else if(!(driveToken&&Date.now()<driveTokenExp)){
+   await requestDriveToken(true)}
   setDriveMsg('Checking your Google Drive backup…');
   const txt=await downloadDriveBackup();
   if(!txt){setDriveMsg('No Family One backup found in this Drive account. Tap Backup first.');return}
@@ -285,13 +330,16 @@ async function restoreFromDrive(){
   localStorage.setItem(KEY,JSON.stringify(db)); // merge only, never deletes current data
   driveMsg='';render();toast('Restored from Drive ✓ ('+added+' new records)');
   scheduleDriveAuto();
- }catch(e){setDriveMsg('Restore did not work ('+(e.message||e)+'). Current data unchanged.');toast('Restore failed')}}
+ }catch(e){const msg=String(e?.message||e).includes('gis_just_loaded')
+   ?'Google sign-in is ready now. Tap Restore again.':friendlyDriveError(e);
+  setDriveMsg('Restore did not work. '+msg+' Current data unchanged.');toast('Restore failed')}
+ finally{clearDriveBusy()}}
 function disconnectDrive(){
  const t=driveToken;driveToken='';driveTokenExp=0;
  driveState.connected=false;driveState.fileId='';driveState.pendingSync=false;driveState.lastSyncedAt=0;driveMsg='';
  saveDriveState();render();toast('Drive disconnected');
  try{if(t&&window.google?.accounts?.oauth2?.revoke)google.accounts.oauth2.revoke(t,()=>{})}catch{}}
-window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,getState:()=>driveState};
+window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,prepareDrive,driveReady,getState:()=>driveState};
 
 save();render();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

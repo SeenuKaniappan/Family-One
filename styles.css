@@ -16,12 +16,16 @@ button.ghost{width:100%;border:1px solid #1d5a50;background:#123f39;color:#eafff
 nav{position:fixed;left:50%;transform:translateX(-50%);width:min(520px,100%);bottom:0;display:flex;justify-content:space-around;background:#0b2e2a;border-top:1px solid #1d5a50;padding:8px 6px calc(10px + env(safe-area-inset-bottom))}
 nav button{background:none;border:0;color:#9fd8c9;font-size:21px;padding:6px 10px;border-radius:12px}nav button span{display:block;font-size:10px}
 nav button.on{color:#f2c14e;background:#123f39}nav .plus{background:#f2c14e;color:#231a00;width:48px;height:48px;border-radius:50%;font-weight:800;font-size:26px}
-#sheet{position:fixed;inset:0;background:rgba(0,0,0,.65);display:grid;align-items:end;z-index:5}#sheet[hidden]{display:none}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.65);display:grid;align-items:end;z-index:20}#sheet[hidden]{display:none}
 .panel{background:#0b2e2a;border-radius:24px 24px 0 0;padding:20px;max-width:520px;width:100%;margin-inline:auto;max-height:88vh;overflow:auto}
 label{display:block;color:#9fd8c9;margin:12px 0 5px;font-size:14px}
 input,select,textarea{width:100%;padding:13px;border-radius:12px;border:1px solid #1d5a50;background:#123f39;color:#fff;font-size:16px}
 .seg{display:flex;gap:8px}.seg button{flex:1;padding:12px;border-radius:12px;border:1px solid #1d5a50;background:#123f39;color:#9fd8c9;font-weight:700}.seg button.on{background:#f2c14e;color:#231a00}
-#toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:#f2c14e;color:#231a00;padding:12px 18px;border-radius:14px;font-weight:700;z-index:9}
+#toast{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);background:#f2c14e;color:#231a00;padding:12px 18px;border-radius:14px;font-weight:700;z-index:30;pointer-events:none;max-width:92vw;text-align:center}
+#toast[hidden]{display:none!important}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent;cursor:pointer;position:relative;z-index:1}
+button:disabled{opacity:.65}
+nav{z-index:10}
 .done{opacity:.55;text-decoration:line-through}.alert{border:1.5px dashed #f2c14e;border-radius:14px;padding:13px;margin-top:14px}
 
 .greet{margin:4px 0 12px}.greet b{display:block;font-size:24px;color:#f2c14e}.greet span{color:#9fd8c9;font-size:14px}
