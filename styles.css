@@ -52,7 +52,7 @@ nav{z-index:10}
 .row.empty{color:#9fd8c9;justify-content:center;text-align:center;border-style:dashed}
 
 .hint{color:#9fd8c9;font-size:14px;margin:6px 2px 12px}
-.docactions{display:flex;gap:8px;flex:none}
+.docactions{display:flex;gap:6px;flex:none}
 .docbtn{background:#0b2e2a;border:1px solid #f2c14e;color:#f2c14e;border-radius:10px;padding:8px 12px;font-weight:700;text-decoration:none;font-size:14px}
 .docbtn.danger{border-color:#ff8a7a;color:#ff8a7a;background:none}
 #docStatus{color:#f2c14e}
@@ -76,7 +76,7 @@ body.sheetopen{overflow:hidden}
 .docrow{flex-direction:column;align-items:stretch}
 .docname{overflow-wrap:anywhere}
 .docactions{flex-wrap:wrap;width:100%}
-.docactions .docbtn{flex:1 1 30%;min-height:46px;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px 6px;font-size:14.5px}
+.docactions .docbtn{flex:1 1 28%;min-height:40px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px 4px;font-size:14px}
 .printimg{width:100%;height:auto;border-radius:12px;background:#fff}
 .printframe{width:100%;height:55dvh;border:0;border-radius:12px;background:#fff}
 .printopen{display:block;text-align:center;text-decoration:none}
@@ -163,3 +163,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .pos{color:#4ade80!important}.neg{color:#ff8a7a!important}.zero{color:#f2c14e!important}
 .hero b.pos{color:#4ade80}.hero b.neg{color:#ff8a7a}.hero b.zero{color:#f2c14e}
 .rowmain .pos,.rowmain .neg{font-weight:700}
+
+.acticon{width:40px;height:40px;min-height:40px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:16px;line-height:1;flex:none}
+.docactions .acticon{flex:0 0 40px}
+.memberacts .acticon{flex:none}
