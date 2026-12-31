@@ -50,3 +50,9 @@ nav{z-index:10}
 .toggle{display:flex;gap:10px;align-items:center;color:#eafff8}.toggle input{width:24px;height:24px}details{margin-top:12px;color:#9fd8c9}summary{cursor:pointer;font-weight:700}
 
 .row.empty{color:#9fd8c9;justify-content:center;text-align:center;border-style:dashed}
+
+.hint{color:#9fd8c9;font-size:14px;margin:6px 2px 12px}
+.docactions{display:flex;gap:8px;flex:none}
+.docbtn{background:#0b2e2a;border:1px solid #f2c14e;color:#f2c14e;border-radius:10px;padding:8px 12px;font-weight:700;text-decoration:none;font-size:14px}
+.docbtn.danger{border-color:#ff8a7a;color:#ff8a7a;background:none}
+#docStatus{color:#f2c14e}

@@ -2,13 +2,14 @@
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school'];
 // v6: no hardcoded seed/sample data. New users start completely empty.
+// v7: Documents upload file/photo to user's Google Drive (or manual link).
 // Known seed ids shipped in v1-v5, removed on migration; user-added
 // records (timestamp uids) are always preserved.
 const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1']};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:6,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:7,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -21,11 +22,17 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=6;
+db.version=7;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const fmtSize=n=>{n=+n||0;if(!n)return'';if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(1)+' MB'};
+const safeLink=s=>{s=String(s||'').trim();if(!s)return'';if(!/^https?:\/\//i.test(s))s='https://'+s;
+ try{const u=new URL(s);return /^https?:$/.test(u.protocol)?u.href:''}catch{return''}};
+const docLink=d=>safeLink(d.driveLink||d.link||'');
+const docSub=d=>[d.fileName,d.size?fmtSize(d.size):'',d.note||'',
+ d.driveFileId?'In Google Drive ✓':(d.link?'Link saved':'')].filter(Boolean).join(' · ');
 let screen='home';
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings']];
 const totals=()=>{let i=0,e=0;db.money.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
@@ -56,8 +63,9 @@ function render(){
  <h3>All entries (tap to delete)</h3>${rows([...db.money].reverse(),m=>`<button class="row" data-del-money="${m.id}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date)}</small></span><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>`,'No entries yet — tap Add above')}`}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>`+
   rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0])}</i><div><b>${esc(p.name)}</b><span>${esc(p.note)}</span></div></div>`,'No family members yet — tap Add above')}
- if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>`+
-  rows(db.docs,d=>`<div class="row"><span>📄 ${esc(d.name)}<small>${esc(d.note)}</small></span><em>›</em></div>`,'No documents yet — tap Add above')}
+ if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>
+ <p class="hint">Upload a file or photo to your Google Drive, or save a Drive / manual link.</p>`+
+  rows(db.docs,d=>`<div class="row docrow"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn danger" data-del-doc="${d.id}">Delete</button></span></div>`,'No documents yet — tap Add above')}
  if(screen==='reminders'){h=`<button class="primary" data-add="reminders">+ Add reminder</button>`+
   rows(db.reminders,r=>`<button class="row ${r.done?'done':''}" data-toggle="${r.id}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(r.when)}</small></span><em>${r.done?'Done':'Tap done'}</em></button>`,'No reminders yet — tap Add above')}
  if(screen==='medical'){h=`<button class="primary" data-add="medical">+ Add medical note</button>`+
@@ -98,6 +106,9 @@ function render(){
  document.querySelectorAll('[data-del-money]').forEach(b=>b.onclick=()=>{if(confirm('Delete this entry?')){db.money=db.money.filter(x=>x.id!==b.dataset.delMoney);
 
 save();render();prepareDrive();toast('Deleted')}});
+ document.querySelectorAll('[data-del-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.delDoc);
+  if(confirm('Delete this document record?'+(d&&d.driveFileId?' The file stays in your Google Drive.':''))){
+   db.docs=db.docs.filter(x=>x.id!==b.dataset.delDoc);save();render();toast('Document deleted')}});
  const saveSettings=document.getElementById('saveSettings');
  if(saveSettings)saveSettings.onclick=()=>{db.settings.familyName=document.getElementById('familyName').value.trim();
 
@@ -120,6 +131,17 @@ function openAdd(kind){
  <label>Name</label><input id="fName" placeholder="e.g. EB bill"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric">
  <label>Date</label><input id="fDate" type="date" value="${new Date().toISOString().slice(0,10)}">
  <label><input id="fEmi" type="checkbox" style="width:auto"> Monthly EMI</label>`
+ :kind==='docs'?`<label>Name</label><input id="fName" placeholder="e.g. Aadhaar card">
+ <label>Upload to your Google Drive (optional)</label>
+ <div class="seg"><button type="button" id="docPick">📁 Choose file</button><button type="button" id="docCamera">📷 Take photo</button></div>
+ <input id="fFile" type="file" hidden>
+ <input id="fCamera" type="file" accept="image/*" capture="environment" hidden>
+ <p id="fFileInfo" class="hint">No file chosen. PDF, photo or any file from your phone.</p>
+ <button type="button" class="ghost" id="fFileRemove" hidden>Remove chosen file</button>
+ <label>Or paste Google Drive / manual link (optional)</label>
+ <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…">
+ <label>Note</label><input id="fNote" placeholder="Optional note">
+ <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`
  :`<label>Name</label><input id="fName"><label>${kind==='reminders'?'When':'Note'}</label><input id="fNote">`}
  <button class="primary" id="fSave">Save</button><button class="ghost" id="fCancel">Cancel</button></div>`;
  sheet.hidden=false;
@@ -128,7 +150,57 @@ function openAdd(kind){
  if(kind==='money'){const e=document.getElementById('segE'),i=document.getElementById('segI');
   e.onclick=()=>{type='expense';e.classList.add('on');i.classList.remove('on')};
   i.onclick=()=>{type='income';i.classList.add('on');e.classList.remove('on')}}
+ let chosenFile=null;
+ if(kind==='docs'){
+  const fi=document.getElementById('fFile'),fc=document.getElementById('fCamera'),
+   info=document.getElementById('fFileInfo'),rm=document.getElementById('fFileRemove'),
+   saveBtn=document.getElementById('fSave');
+  const setFile=f=>{chosenFile=f||null;
+   info.textContent=chosenFile?('Chosen: '+chosenFile.name+' ('+fmtSize(chosenFile.size)+') — will upload to your Google Drive.')
+    :'No file chosen. PDF, photo or any file from your phone.';
+   rm.hidden=!chosenFile;
+   saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':'Save document';
+   const nm=document.getElementById('fName');
+   if(chosenFile&&!nm.value.trim())nm.value=chosenFile.name.replace(/\.[^.]+$/,'')};
+  document.getElementById('docPick').onclick=()=>fi.click();
+  document.getElementById('docCamera').onclick=()=>fc.click();
+  fi.onchange=()=>setFile(fi.files[0]);fc.onchange=()=>setFile(fc.files[0]);
+  rm.onclick=()=>{fi.value='';fc.value='';setFile(null)};
+  saveBtn.textContent='Save document'}
+ function saveDocument(){
+  const nameEl=document.getElementById('fName');
+  let name=nameEl.value.trim();
+  if(!name&&chosenFile)name=chosenFile.name.replace(/\.[^.]+$/,'');
+  if(!name)return toast('Enter name');
+  const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
+  if(linkRaw&&!link)return toast('Enter a valid link');
+  const note=document.getElementById('fNote').value.trim();
+  if(!chosenFile){ // manual link / note only
+   db.docs.unshift({id:uid(),name,note,link,source:link?'manual-link':'note',createdAt:Date.now()});
+   save();close();render();toast('Document saved ✓');return}
+  const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
+  btn.disabled=true;btn.textContent='Opening Google sign-in…';
+  status.textContent=driveState.connected?'Uploading to your Google Drive…'
+   :'Connect Google Drive to upload this document…';
+  let tokenPromise;
+  try{tokenPromise=ensureTokenFromTap()} // synchronous popup inside this tap (iPhone)
+  catch(e){btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   status.textContent='Google sign-in is ready now. Tap Upload again.';return}
+  tokenPromise.then(async()=>{
+   btn.textContent='Uploading to Google Drive…';status.textContent='Uploading '+chosenFile.name+' to your Google Drive…';
+   const meta=await uploadDocumentToDrive(chosenFile);
+   db.docs.unshift({id:uid(),name,note,link:meta.webViewLink||link,driveLink:meta.webViewLink||'',
+    driveFileId:meta.id,fileName:meta.name||chosenFile.name,
+    mimeType:meta.mimeType||chosenFile.type||'',size:+meta.size||chosenFile.size||0,
+    uploadedAt:Date.now(),source:'drive-upload',createdAt:Date.now()});
+   save();close();render();toast('Uploaded to Google Drive ✓')})
+  .catch(e=>{btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   const msg=String(e&&e.message||e).includes('gis_just_loaded')
+    ?'Google sign-in is ready now. Tap Upload again.':friendlyDriveError(e);
+   status.textContent=msg+' Tap Upload to retry, or remove the file and save link/note only.';
+   toast('Upload failed')})}
  document.getElementById('fSave').onclick=()=>{
+  if(kind==='docs'){saveDocument();return}
   const name=document.getElementById('fName').value.trim();if(!name)return toast('Enter name');
   if(kind==='money'){const amt=+document.getElementById('fAmt').value;if(!amt)return toast('Enter amount');
    db.money.push({id:uid(),type,name,amount:amt,date:document.getElementById('fDate').value,emi:document.getElementById('fEmi').checked,dueDay:+document.getElementById('fDate').value.slice(8)||1})}
@@ -169,7 +241,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:6,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:7,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
@@ -180,7 +252,7 @@ function mergeBackup(raw){
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
  if(incoming.settings&&String(incoming.settings.familyName||'').trim())
   db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=6;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=7;
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
 let gisPromise=null;
@@ -212,6 +284,8 @@ function friendlyDriveError(e){
  const m=String(e?.message||e||'');
  if(m.includes('popup_failed_to_open'))return 'Google sign-in popup was blocked. Tap Connect again; if Safari asks, allow the popup.';
  if(m.includes('popup_closed'))return 'Google sign-in was closed before finishing. Tap Connect and choose your account.';
+ if(m.includes('drive_auth_expired'))return 'Google sign-in expired. Tap Upload again and choose your account.';
+ if(m.includes('drive_upload'))return 'Upload to Google Drive did not finish ('+m+'). Check internet.';
  if(m.includes('gis_'))return 'Google sign-in could not load (network?). Check internet and tap Connect again.';
  return 'Google sign-in did not complete ('+m+'). If origin error, add '+location.origin+' to OAuth Authorized JavaScript origins.'}
 function setDriveBusy(btn,label){
@@ -291,6 +365,24 @@ function scheduleDriveAuto(){
  if(!driveState.connected||driveState.autoBackupEnabled===false)return;
  driveState.pendingSync=true;saveDriveState();
  clearTimeout(driveTimer);driveTimer=setTimeout(()=>runDriveBackup(),2000)}
+function ensureTokenFromTap(){ // call synchronously inside a tap so iPhone allows the popup
+ if(driveToken&&Date.now()<driveTokenExp)return Promise.resolve(driveToken);
+ if(!driveReady()){prepareDrive();throw new Error('gis_just_loaded')}
+ return requestDriveToken(true).then(t=>{driveState.connected=true;saveDriveState();return t})}
+async function uploadDocumentToDrive(file){ // resumable upload: works for big phone photos too
+ const token=await ensureDriveToken(false),mime=file.type||'application/octet-stream';
+ const init=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,webViewLink,webContentLink,createdTime',
+  {method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json; charset=UTF-8',
+   'X-Upload-Content-Type':mime,'X-Upload-Content-Length':String(file.size)},
+   body:JSON.stringify({name:file.name,mimeType:mime,description:'Uploaded from Family One'})});
+ if(init.status===401){driveToken='';driveTokenExp=0;throw new Error('drive_auth_expired')}
+ if(!init.ok)throw new Error('drive_upload_init_'+init.status);
+ const session=init.headers.get('Location');if(!session)throw new Error('drive_upload_no_session');
+ const up=await fetch(session,{method:'PUT',headers:{'Content-Type':mime},body:file});
+ if(!up.ok)throw new Error('drive_upload_'+up.status);
+ const meta=await up.json();if(!meta.id)throw new Error('drive_upload_no_id');
+ if(!meta.webViewLink)meta.webViewLink='https://drive.google.com/file/d/'+meta.id+'/view';
+ return meta}
 async function backupAllToDrive(btn){ // Backup button: connect if needed, then backup ALL
  setDriveBusy(btn,'Opening Google sign-in…');toast('Opening Google sign-in…');
  try{
@@ -332,7 +424,7 @@ function disconnectDrive(){
  driveState.connected=false;driveState.fileId='';driveState.pendingSync=false;driveState.lastSyncedAt=0;driveMsg='';
  saveDriveState();render();toast('Drive disconnected');
  try{if(t&&window.google?.accounts?.oauth2?.revoke)google.accounts.oauth2.revoke(t,()=>{})}catch{}}
-window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,prepareDrive,driveReady,getState:()=>driveState};
+window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState};
 
 save();render();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
