@@ -48,7 +48,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:31,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:32,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -69,7 +69,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=31;
+db.version=32;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -159,7 +159,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v31';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v32';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1017,7 +1017,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v31 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v32 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1136,6 +1136,7 @@ function render(){
  <div class="settingsbox"><h3>☁️ Google Drive backup</h3>
  <p>Backs up <b>everything</b> — money, family, documents, reminders, medical, school and settings — to <b>Family-One-Backup.json</b> in your own Drive. The app can access only files it creates (drive.file). Dated backup versions are also kept in Drive and are never deleted by the app.</p>
  <p id="driveStatus" role="status" aria-live="polite">${esc(driveStatusText())}</p>
+ ${driveState.reconnectV32&&!driveState.connected?'<p class="privacywarn">🔁 <b>Reconnect Google Drive once:</b> Family One now uses its own Google project, so tap Connect below and choose your account again. Your app data is safe and unchanged. Google may show an unverified-app warning — tap Advanced / Go to seenukaniappan.github.io to continue.</p>':''}
  <p id="driveLast">${driveState.lastSyncedAt?'Last backup: '+esc(new Date(driveState.lastSyncedAt).toLocaleString('en-IN')):'Last backup: Not backed up yet'}</p>
  <p class="hint">📁 Section folders: each section gets a same-name folder inside <b>Family One</b> in Drive. ${(db.sections||[]).filter(x=>x.driveFolderId).length} of ${(db.sections||[]).length} section folders created${(db.sections||[]).some(x=>!x.driveFolderId)?' · '+(db.sections||[]).filter(x=>!x.driveFolderId).length+' pending':''}. Uploads in a section go to its folder.</p>
  <p class="hint">🛡️ Deleting in this app (record, Trash delete-forever, or section) only removes it from the app. It never deletes any file or folder from Google Drive.</p>
@@ -1192,7 +1193,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v31</p></div>`}
+ <p class="footer">Family One v32</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -2310,11 +2311,18 @@ const DRIVE_KEY='familyOneDriveV1',DRIVE_FILE='Family-One-Backup.json';
 const DRIVE_SCOPE='https://www.googleapis.com/auth/drive.file';
 const DRIVE_META_SCOPE='https://www.googleapis.com/auth/drive.metadata.readonly';
 const DRIVE_FULL_SCOPE=DRIVE_SCOPE+' '+DRIVE_META_SCOPE;
-const DEFAULT_DRIVE_CLIENT_ID='328388463158-veackjlp5017sm5n6kvk54v6pb4lshpm.apps.googleusercontent.com';
+const DEFAULT_DRIVE_CLIENT_ID='99310787676-b06ohcmgcppl8lcije18r6stncd23355.apps.googleusercontent.com';
 let driveState={};try{driveState=JSON.parse(localStorage.getItem(DRIVE_KEY))||{}}catch{driveState={}}
 driveState={clientId:String(driveState.clientId||''),connected:driveState.connected===true,
  fileId:String(driveState.fileId||''),lastSyncedAt:+driveState.lastSyncedAt||0,
- pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false,pickerApiKey:String(driveState.pickerApiKey||''),familyFolderId:String(driveState.familyFolderId||''),familyFolderLink:String(driveState.familyFolderLink||''),lastDriveScanAt:+driveState.lastDriveScanAt||0,metadataAccess:driveState.metadataAccess===true,metadataAccessAt:+driveState.metadataAccessAt||0,lastCopyAt:+driveState.lastCopyAt||0};
+ pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false,pickerApiKey:String(driveState.pickerApiKey||''),familyFolderId:String(driveState.familyFolderId||''),familyFolderLink:String(driveState.familyFolderLink||''),lastDriveScanAt:+driveState.lastDriveScanAt||0,metadataAccess:driveState.metadataAccess===true,metadataAccessAt:+driveState.metadataAccessAt||0,lastCopyAt:+driveState.lastCopyAt||0,oauthClientV32:driveState.oauthClientV32===true,reconnectV32:driveState.reconnectV32===true};
+// v32: Drive OAuth moved to separate Family One Google project (family-one-519413).
+// Old EV-project tokens/grants do not apply: clear connected + folder-access state
+// once so the user reconnects Drive a single time. App data is untouched.
+if(!driveState.oauthClientV32){if(driveState.connected||driveState.metadataAccess)driveState.reconnectV32=true;
+ if(driveState.clientId.startsWith('328388463158-'))driveState.clientId='';
+ driveState.connected=false;driveState.metadataAccess=false;driveState.metadataAccessAt=0;
+ driveState.oauthClientV32=true;try{localStorage.setItem(DRIVE_KEY,JSON.stringify(driveState))}catch{}}
 let driveToken='',driveTokenExp=0,driveTokenClient=null,driveTokenClientFor='',driveTimer=null,driveBusy=false,driveQueued=false,driveMsg='',driveGrantedScopes='',driveMetaTokenClient=null,driveMetaTokenClientFor='';
 const driveActiveScope=()=>driveState.metadataAccess?DRIVE_FULL_SCOPE:DRIVE_SCOPE;
 const saveDriveState=()=>localStorage.setItem(DRIVE_KEY,JSON.stringify(driveState));
@@ -2324,7 +2332,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:31,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:32,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2356,7 +2364,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=31;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=32;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
@@ -2699,7 +2707,7 @@ async function copyFilesToSectionFolders(btn){
   if(btn)btn.disabled=true;
   setDriveMsg('Copying attached files into section folders in Google Drive…');
   if(!(driveToken&&Date.now()<driveTokenExp))await ensureTokenFromTap();
-  driveState.connected=true;saveDriveState();
+  driveState.connected=true;driveState.reconnectV32=false;saveDriveState();
   const c=await runCopyToFolders({onProgress:(d,total,counts)=>{
    const m='Copying… '+d+' / '+total+' file(s) · '+counts.copied+' copied'+(counts.failed?', '+counts.failed+' failed':'');
    if(btn)btn.textContent=m;setDriveMsg(m)}});
@@ -2731,7 +2739,7 @@ async function allowDriveFolderAccess(btn){
   if(!driveReady()){prepareDrive();throw new Error('gis_just_loaded')}
   await requestDriveToken(true,{scope:DRIVE_FULL_SCOPE,prompt:'consent'});
   driveState.metadataAccess=true;driveState.metadataAccessAt=Date.now();
-  driveState.connected=true;saveDriveState();
+  driveState.connected=true;driveState.reconnectV32=false;saveDriveState();
   setDriveMsg('Drive folder access allowed ✓ Scanning Family One folder (including manually created folders)…');
   const c=await scanDriveToApp({manual:true});
   const msg='Drive folder access ON ✓ Drive → app sync: '+c.added+' new, '+c.updated+' updated, '+c.moved+
@@ -2749,7 +2757,7 @@ async function syncFromDrive(btn){
   if(btn){btn.disabled=true;btn.textContent='Syncing from Drive…'}
   setDriveMsg('Scanning Family One folder in Google Drive…');
   if(!(driveToken&&Date.now()<driveTokenExp))await ensureTokenFromTap();
-  driveState.connected=true;saveDriveState();
+  driveState.connected=true;driveState.reconnectV32=false;saveDriveState();
   const c=await scanDriveToApp({manual:true});
   const msg='Drive → app sync ✓ '+c.added+' new, '+c.updated+' updated, '+c.moved+
    ' moved, '+c.sectionsCreated+' new section(s)'+(c.missing?', '+c.missing+' marked not seen in Drive (kept in app)':'')+
@@ -2843,7 +2851,7 @@ function scheduleDriveAuto(){
 function ensureTokenFromTap(){ // call synchronously inside a tap so iPhone allows the popup
  if(driveToken&&Date.now()<driveTokenExp)return Promise.resolve(driveToken);
  if(!driveReady()){prepareDrive();throw new Error('gis_just_loaded')}
- return requestDriveToken(true).then(t=>{driveState.connected=true;saveDriveState();return t})}
+ return requestDriveToken(true).then(t=>{driveState.connected=true;driveState.reconnectV32=false;saveDriveState();return t})}
 async function uploadDocumentToDrive(file,folderId){ // resumable upload: works for big phone photos too
  const token=await ensureDriveToken(false),mime=file.type||'application/octet-stream';
  const init=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,webViewLink,webContentLink,createdTime',
@@ -2865,7 +2873,7 @@ async function backupAllToDrive(btn){ // Backup button: connect if needed, then 
    if(!driveReady()){await prepareDrive();
     setDriveMsg('Google sign-in is ready now. Tap Connect again.');toast('Tap Connect again');return false}
    await requestDriveToken(true); // synchronous popup from tap
-   driveState.connected=true;driveState.pendingSync=true;saveDriveState()}
+   driveState.connected=true;driveState.reconnectV32=false;driveState.pendingSync=true;saveDriveState()}
   else if(!(driveToken&&Date.now()<driveTokenExp)){
    await requestDriveToken(true)} // user tapped: keep popup in gesture
   driveMsg='';clearDriveBusy();if(screen==='settings')render();
@@ -2882,7 +2890,7 @@ async function restoreFromDrive(btn){
   if(!driveState.connected){
    if(!driveReady()){await prepareDrive();
     setDriveMsg('Google sign-in is ready now. Tap Restore again.');toast('Tap Restore again');return}
-   await requestDriveToken(true);driveState.connected=true;saveDriveState()}
+   await requestDriveToken(true);driveState.connected=true;driveState.reconnectV32=false;saveDriveState()}
   else if(!(driveToken&&Date.now()<driveTokenExp)){
    await requestDriveToken(true)}
   setDriveMsg('Checking your Google Drive backup…');
