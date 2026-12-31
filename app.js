@@ -1,6 +1,8 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school'];
+// v12: ready-to-use — edit/delete everywhere, doc search, money filters,
+// first-use checklist, install guidance, backup status, quick-add menu.
 // v11: Documents Print / Share / Download actions.
 // v10: Add document predefined Indian document-type dropdown (fills name, editable).
 const DOC_TYPES=['Aadhaar','PAN','Driving Licence','Passport','Voter ID','Ration Card',
@@ -17,7 +19,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1']};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:11,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:12,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -30,9 +32,12 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=11;
+db.version=12;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
-const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const fmt=n=>(+n<0?'−₹':'₹')+Math.abs(Math.round(n)).toLocaleString('en-IN');
+const localToday=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
+let installPrompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const fmtSize=n=>{n=+n||0;if(!n)return'';if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(1)+' MB'};
@@ -85,10 +90,12 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
-let screen='home';
+let screen='home',moneyFilter='all';
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings']];
-const totals=()=>{let i=0,e=0;db.money.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
-function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;setTimeout(()=>el.hidden=true,2200)}
+const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
+const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
+const actBtns=(kind,id)=>`<span class="rowactions"><button type="button" class="smallbtn" data-edit-kind="${kind}" data-edit-id="${esc(id)}">✏️ Edit</button><button type="button" class="smallbtn danger" data-del-kind="${kind}" data-del-id="${esc(id)}">Delete</button></span>`;
+let toastTimer=null;function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2600)}
 function rows(list,fn,empty){return list.length?list.map(fn).join(''):`<div class="row empty">${empty||'Nothing yet — tap Add above'}</div>`}
 function render(){
  document.getElementById('subtitle').textContent=screens.find(s=>s[0]===screen)[2];
@@ -97,34 +104,58 @@ function render(){
   const emi=db.money.filter(m=>m.emi),emiTotal=emi.reduce((a,m)=>a+ +m.amount,0);
   const nextRem=db.reminders.find(r=>!r.done);
   const card=(go,icon,title,line1,line2)=>`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
+  const mt=monthTotals();
+  const steps=[[!!db.settings.familyName,'Set your family name','settings'],[db.people.length>0,'Add family members','family'],
+   [db.docs.length>0,'Add your first document (Aadhaar, PAN…)','docs'],[driveState.connected,'Connect Google Drive backup','settings']];
+  const showGuide=!db.settings.onboardDone&&steps.some(x=>!x[0]);
   h=`<div class="greet"><b>Welcome${db.settings.familyName?', '+esc(db.settings.familyName):''}</b><span>Everything for your home, in one place.</span></div>
+  ${showGuide?`<div class="guide"><div class="guidehead"><b>👋 Start here — 4 quick steps</b><button type="button" class="smallbtn" id="guideDone">Hide</button></div>
+   ${steps.map(x=>`<button type="button" class="guidestep" data-go="${x[2]}"><span>${x[0]?'✅':'⬜'}</span>${x[1]}<em>›</em></button>`).join('')}</div>`:''}
+  <button type="button" class="statusstrip" data-go="settings"><span>${driveState.connected?'☁️ Drive backup connected':'☁️ Backup not connected — tap to connect'}</span><small>${driveState.lastSyncedAt?'Last backup '+esc(new Date(driveState.lastSyncedAt).toLocaleString('en-IN')):'Your data is only on this phone until you back up'}${driveState.pendingSync?' · backup pending':''}</small></button>
+  ${!isStandalone()&&!db.settings.installDismissed?`<div class="guide"><div class="guidehead"><b>📲 Install Family One on your phone</b><button type="button" class="smallbtn" id="installHide">Hide</button></div>
+   <p class="hint">${/iPhone|iPad/.test(navigator.userAgent)?'In Safari tap Share ⬆️ → Add to Home Screen → Add. Then open Family One from your home screen like an app.':'Tap the browser menu ⋮ → Install app / Add to Home screen.'}</p>
+   ${installPrompt?'<button type="button" class="primary" id="installNow">Install app</button>':''}</div>`:''}
   ${nextRem?`<button class="nexttoday" data-go="reminders"><span>Next today</span><b>${esc(nextRem.name)} · ${esc(nextRem.when)}</b><em>›</em></button>`:''}
   <h3 class="allcards">All cards</h3>
   <div class="cards">
-  ${card('money','💰','Money',`Balance ${fmt(t.b)} this month`,`Income ${fmt(t.i)} · Expense ${fmt(t.e)}`)}
+  ${card('money','💰','Money',`Balance ${fmt(t.b)}`,`This month: in ${fmt(mt.i)} · out ${fmt(mt.e)}`)}
   ${card('family','👨‍👩‍👧‍👦','Family',db.people.length?db.people.map(x=>esc(x.name)).slice(0,4).join(' · '):'No members yet',db.people.length?`${db.people.length} members`:'Tap to add family')}
   ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
   ${card('medical','🏥','Medical',db.medical[0]?esc(db.medical[0].name):'No notes yet',db.medical[0]?esc(db.medical[0].note):'Tap to add medical note')}
   ${card('school','🎒','School',db.school[0]?esc(db.school[0].name):'No notes yet',db.school[0]?esc(db.school[0].note):'Tap to add school note')}
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${emi.length?emi.length+' EMIs · '+fmt(emiTotal)+' monthly · Next EMI due day '+Math.min(...emi.map(m=>m.dueDay||31)):'No EMI yet · Tap to add'}</small></span><em>Pay ›</em></button>
-  </div>`}
- if(screen==='money'){h=`<div class="hero"><small>Balance</small><b>${fmt(t.b)}</b><span>Income ${fmt(t.i)} · Expense ${fmt(t.e)}</span></div>
- <button class="primary" data-add="money">+ Add income / expense</button><h3>EMI list</h3>
- ${rows(db.money.filter(m=>m.emi),m=>`<div class="row"><span>${esc(m.name)}<small>Due day ${m.dueDay||'-'} monthly</small></span><em>${fmt(m.amount)}</em></div>`,'No EMI yet — tap Add above and tick Monthly EMI')}
- <h3>All entries (tap to delete)</h3>${rows([...db.money].reverse(),m=>`<button class="row" data-del-money="${m.id}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date)}</small></span><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>`,'No entries yet — tap Add above')}`}
- if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>`+
-  rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0])}</i><div><b>${esc(p.name)}</b><span>${esc(p.note)}</span></div></div>`,'No family members yet — tap Add above')}
+  </div><p class="footer">Family One v12 · Data saved on this phone + your Google Drive backup</p>`}
+ if(screen==='money'){const mt=monthTotals();
+  const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
+  const list=[...db.money].reverse().filter(m=>moneyFilter==='all'||(moneyFilter==='emi'?m.emi:m.type===moneyFilter));
+  h=`<div class="hero"><small>Balance (all entries)</small><b>${fmt(t.b)}</b><span>Income ${fmt(t.i)} · Expense ${fmt(t.e)}</span>
+  <span class="herosub">This month: income ${fmt(mt.i)} · expense ${fmt(mt.e)} · balance ${fmt(mt.b)}</span></div>
+ <button class="primary" data-add="money">+ Add income / expense</button>
+ <div class="chips">${mf.map(x=>`<button type="button" class="chip ${moneyFilter===x[0]?'on':''}" data-mfilter="${x[0]}">${x[1]}</button>`).join('')}</div>
+ <h3>${moneyFilter==='emi'?'EMI list':'Entries'}</h3>
+ ${rows(list,m=>`<div class="row"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span><span class="rowend"><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
+   moneyFilter==='emi'?'No EMI yet — tap Add above and tick Monthly EMI':'No entries here yet — tap Add above')}`}
+ if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>
+ <p class="hint">Add each family member with a note — relation, phone, blood group, anything useful.</p>`+
+  rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0].toUpperCase())}</i><div class="persontext"><b>${esc(p.name)}</b><span>${esc(p.note||'')}</span></div>${actBtns('people',p.id)}</div>`,'No family members yet — tap Add above')}
  if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>
  <button type="button" class="ghost importbtn" id="importDrive">⬇️ Import from Google Drive</button>
- <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>`+
-  rows(db.docs,d=>`<div class="row docrow"><span class="docname">${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${d.id}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${d.id}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${d.id}">⬇ Download</button><button type="button" class="docbtn danger" data-del-doc="${d.id}">Delete</button></span></div>`,'No documents yet — tap Add above')}
- if(screen==='reminders'){h=`<button class="primary" data-add="reminders">+ Add reminder</button>`+
-  rows(db.reminders,r=>`<button class="row ${r.done?'done':''}" data-toggle="${r.id}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(r.when)}</small></span><em>${r.done?'Done':'Tap done'}</em></button>`,'No reminders yet — tap Add above')}
- if(screen==='medical'){h=`<button class="primary" data-add="medical">+ Add medical note</button>`+
-  rows(db.medical,m=>`<div class="row"><span>🏥 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`,'No medical notes yet — tap Add above')}
- if(screen==='school'){h=`<button class="primary" data-add="school">+ Add school note</button>`+
-  rows(db.school,m=>`<div class="row"><span>🎒 ${esc(m.name)}<small>${esc(m.note)}</small></span></div>`,'No school notes yet — tap Add above')}
+ <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>
+ ${db.docs.length>1?`<input id="docSearch" type="search" placeholder="🔍 Search documents — Aadhaar, PAN, RC…" aria-label="Search documents">
+ <p class="hint" id="docCount">${db.docs.length} documents</p>`:''}<div id="docList">`+
+  rows(db.docs,d=>`<div class="row docrow" data-search="${esc(((d.name||'')+' '+(d.docType||'')+' '+(d.note||'')+' '+(d.fileName||'')).toLowerCase())}"><span class="docname">${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button><button type="button" class="docbtn" data-edit-kind="docs" data-edit-id="${esc(d.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="docs" data-del-id="${esc(d.id)}">Delete</button></span></div>`,'No documents yet — tap Add above')+
+  `<div class="row empty" id="docNoMatch" hidden>No document matches your search.</div></div>`}
+ if(screen==='reminders'){const sorted=[...db.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0));
+  h=`<button class="primary" data-add="reminders">+ Add reminder</button>
+ <p class="hint">Tap a reminder to mark it done. ${db.reminders.filter(r=>!r.done).length} pending.</p>`+
+  rows(sorted,r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(r.when||'')}</small></span><em>${r.done?'Done':'Tap done'}</em></button>${actBtns('reminders',r.id)}</div>`,'No reminders yet — tap Add above')}
+ if(screen==='medical'){h=`<button class="primary" data-add="medical">+ Add medical note</button>
+ <p class="hint">Doctor visits, medicines, reports — write the date in the note.</p>`+
+  rows(db.medical,m=>`<div class="row"><span>🏥 ${esc(m.name)}<small>${esc(m.note||'')}</small></span>${actBtns('medical',m.id)}</div>`,'No medical notes yet — tap Add above')}
+ if(screen==='school'){h=`<button class="primary" data-add="school">+ Add school note</button>
+ <p class="hint">Fees, exams, homework, school events — write the date in the note.</p>`+
+  rows(db.school,m=>`<div class="row"><span>🎒 ${esc(m.name)}<small>${esc(m.note||'')}</small></span>${actBtns('school',m.id)}</div>`,'No school notes yet — tap Add above')}
  if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
@@ -149,23 +180,44 @@ function render(){
  <button type="button" class="ghost" id="pickerKeySave">Save Picker API key</button>
  <p>With a Picker API key, Import opens Google's file picker so you can choose any file in your Drive. Without it, Import lists files this app created/uploaded (drive.file permission) and you can paste a Drive link for other files. To get a key: Google Cloud Console → enable Google Picker API → Credentials → Create API key.</p>
  <p>If Google shows an origin error, add this site origin to the OAuth client's Authorized JavaScript origins in Google Cloud Console.</p></details></div>
- <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>`}
+ <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
+ <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
+ <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
+ ${installPrompt&&!isStandalone()?'<button type="button" class="primary" id="installNow2">Install app</button>':''}
+ <p>Your data: ${db.money.length} money · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school.</p>
+ <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
+ <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
+ <p class="footer">Family One v12</p></div>`}
  app.innerHTML=h;
  document.getElementById('nav').innerHTML=
   `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
    <button data-go="money" class="${screen==='money'?'on':''}">💰<span>Money</span></button>
-   <button class="plus" data-add="money" aria-label="Add">+</button>
+   <button class="plus" id="quickAdd" aria-label="Add">+</button>
    <button data-go="reminders" class="${screen==='reminders'?'on':''}">🔔<span>Remind</span></button>
    <button data-go="family" class="${screen==='family'?'on':''}">👨‍👩‍👧<span>Family</span></button>`;
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{screen=b.dataset.go;render();scrollTo(0,0)});
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openAdd(b.dataset.add));
  document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>{const r=db.reminders.find(x=>x.id===b.dataset.toggle);r.done=!r.done;save();render()});
- document.querySelectorAll('[data-del-money]').forEach(b=>b.onclick=()=>{if(confirm('Delete this entry?')){db.money=db.money.filter(x=>x.id!==b.dataset.delMoney);
-
-save();render();prepareDrive();toast('Deleted')}});
- document.querySelectorAll('[data-del-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.delDoc);
-  if(confirm('Delete this document record?'+(d&&d.driveFileId?' The file stays in your Google Drive.':''))){
-   db.docs=db.docs.filter(x=>x.id!==b.dataset.delDoc);save();render();toast('Document deleted')}});
+ document.querySelectorAll('[data-mfilter]').forEach(b=>b.onclick=()=>{moneyFilter=b.dataset.mfilter;render()});
+ document.querySelectorAll('[data-edit-kind]').forEach(b=>b.onclick=()=>openAdd(b.dataset.editKind,b.dataset.editId));
+ document.querySelectorAll('[data-del-kind]').forEach(b=>b.onclick=()=>{
+  const kind=b.dataset.delKind,id=b.dataset.delId,item=(db[kind]||[]).find(x=>x.id===id);
+  const label=kind==='docs'?'Delete this document record?'+(item&&item.driveFileId?' The file stays in your Google Drive.':'')
+   :'Delete "'+(item?item.name:'this')+'"?';
+  if(confirm(label)){db[kind]=db[kind].filter(x=>x.id!==id);save();render();toast('Deleted')}});
+ const qa=document.getElementById('quickAdd');if(qa)qa.onclick=openQuickAdd;
+ const gd=document.getElementById('guideDone');if(gd)gd.onclick=()=>{db.settings.onboardDone=true;save();render()};
+ const ih=document.getElementById('installHide');if(ih)ih.onclick=()=>{db.settings.installDismissed=true;save();render()};
+ const doInstall=async()=>{if(installPrompt){installPrompt.prompt();await installPrompt.userChoice.catch(()=>{});installPrompt=null;render()}
+  else toast('Use Share ⬆️ → Add to Home Screen')};
+ const in1=document.getElementById('installNow');if(in1)in1.onclick=doInstall;
+ const in2=document.getElementById('installNow2');if(in2)in2.onclick=doInstall;
+ const sg=document.getElementById('showGuide');if(sg)sg.onclick=()=>{db.settings.onboardDone=false;db.settings.installDismissed=false;save();screen='home';render();toast('Guide shown on Home')};
+ const ds=document.getElementById('docSearch');
+ if(ds)ds.oninput=()=>{const q=ds.value.trim().toLowerCase();let shown=0;
+  document.querySelectorAll('#docList .docrow').forEach(r=>{const hit=!q||r.dataset.search.includes(q);r.hidden=!hit;if(hit)shown++});
+  const nm=document.getElementById('docNoMatch');if(nm)nm.hidden=shown>0;
+  const dc=document.getElementById('docCount');if(dc)dc.textContent=q?shown+' of '+db.docs.length+' documents':db.docs.length+' documents'};
  document.querySelectorAll('[data-print-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.printDoc);if(d)openPrintDoc(d)});
  document.querySelectorAll('[data-share-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.shareDoc);if(d)shareDoc(d)});
  document.querySelectorAll('[data-download-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.downloadDoc);if(d)downloadDoc(d)});
@@ -185,16 +237,19 @@ save();render();toast('Settings saved ✓')};
  const pks=document.getElementById('pickerKeySave');if(pks)pks.onclick=()=>{driveState.pickerApiKey=document.getElementById('pickerApiKey').value.trim();saveDriveState();toast(driveState.pickerApiKey?'Picker API key saved':'Picker API key cleared')};
  const dcs=document.getElementById('driveClientSave');if(dcs)dcs.onclick=()=>{driveState.clientId=document.getElementById('driveClientId').value.trim();driveTokenClient=null;driveTokenClientFor='';saveDriveState();prepareDrive();toast('Client ID saved')};
 }
-function openAdd(kind){
- const sheet=document.getElementById('sheet');let type='expense';
+function openAdd(kind,editId){
+ const sheet=document.getElementById('sheet');
+ const editing=editId?(db[kind]||[]).find(x=>x.id===editId):null;
+ let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
  const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical note',school:'Add school note'};
- sheet.innerHTML=`<div class="panel"><h2>${titles[kind]}</h2>
- ${kind==='money'?`<div class="seg"><button id="segE" class="on">Expense</button><button id="segI">Income</button></div>
- <label>Name</label><input id="fName" placeholder="e.g. EB bill"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric">
- <label>Date</label><input id="fDate" type="date" value="${new Date().toISOString().slice(0,10)}">
- <label><input id="fEmi" type="checkbox" style="width:auto"> Monthly EMI</label>`
+ sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${titles[kind].replace(/^Add /,'')}</h2>
+ ${kind==='money'?`<div class="seg"><button id="segE" class="${type==='expense'?'on':''}">Expense</button><button id="segI" class="${type==='income'?'on':''}">Income</button></div>
+ <label>Name</label><input id="fName" placeholder="e.g. EB bill" value="${editing?esc(editing.name):''}"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric" value="${editing?esc(editing.amount):''}">
+ <label>Date</label><input id="fDate" type="date" value="${editing&&editing.date?esc(editing.date):localToday()}">
+ <label><input id="fEmi" type="checkbox" style="width:auto" ${editing&&editing.emi?'checked':''}> Monthly EMI</label>`
  :kind==='docs'?`<label>Document type</label>
- <select id="fDocType"><option value="">Select document type</option>${DOC_TYPES.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
+ <select id="fDocType"><option value="">Select document type</option>${DOC_TYPES.map(t=>`<option value="${esc(t)}" ${editing&&editing.docType===t?'selected':''}>${esc(t)}</option>`).join('')}</select>
+ ${editing?'<p class="hint">Editing name / type / link / note. The saved file stays as it is — to replace the file, add a new document.</p>':''}
  <p class="hint big-hint">Step 1: select type above. Step 2: choose from phone. Step 3: tap Upload to Drive &amp; Save below.</p>
  <div class="uploadgrid">
  <label class="uploadbtn" for="fFile" id="docPick">📁<b>Choose file</b><small>PDF / photo / any file</small></label>
@@ -203,13 +258,13 @@ function openAdd(kind){
  <input class="fileinput" id="fCamera" type="file" accept="image/*" capture="environment">
  <p id="fFileInfo" class="fileinfo" role="status" aria-live="polite">No file chosen yet. Tap Choose file or Take photo above.</p>
  <button type="button" class="ghost" id="fFileRemove" hidden>Remove chosen file</button>
- <label>Name</label><input id="fName" placeholder="e.g. Aadhaar card">
- <label>Or paste Google Drive / manual link (optional)</label>
- <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…">
- <label>Note</label><input id="fNote" placeholder="Optional note">
+ <label>Name</label><input id="fName" placeholder="e.g. Aadhaar card" value="${editing?esc(editing.name):''}">
+ <label>${editing?'Google Drive / manual link':'Or paste Google Drive / manual link (optional)'}</label>
+ <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
+ <label>Note</label><input id="fNote" placeholder="Optional note" value="${editing?esc(editing.note||''):''}">
  <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`
- :`<label>Name</label><input id="fName"><label>${kind==='reminders'?'When':'Note'}</label><input id="fNote">`}
- <button class="primary" id="fSave">Save</button><button class="ghost" id="fCancel">Cancel</button></div>`;
+ :`<label>Name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="${kind==='people'?'e.g. Harini':kind==='reminders'?'e.g. Pay EB bill':kind==='medical'?'e.g. Harini — doctor visit':'e.g. Harini — school fees'}"><label>${kind==='reminders'?'When':'Note'}</label><input id="fNote" value="${editing?esc(kind==='reminders'?(editing.when||''):(editing.note||'')):''}" placeholder="${kind==='reminders'?'e.g. Tomorrow 9 am / 5 Jan':kind==='people'?'e.g. Daughter · phone · blood group':'e.g. date and details'}">`}
+ <div class="sheetfoot"><button class="primary" id="fSave">${editing?'Save changes':'Save'}</button><button class="ghost" id="fCancel">Cancel</button></div></div>`;
  sheet.hidden=false;document.body.classList.add('sheetopen');const panel=sheet.querySelector('.panel');if(panel)panel.scrollTop=0;prepareDrive();
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('fCancel').onclick=close;
@@ -248,7 +303,13 @@ function openAdd(kind){
   if(linkRaw&&!link)return toast('Enter a valid link');
   const note=document.getElementById('fNote').value.trim();
   const docType=document.getElementById('fDocType').value;
-  if(!chosenFile){ // manual link / note only
+  if(!chosenFile){ // manual link / note only (or edit)
+   if(editing){const linkChanged=link!==docLink(editing);
+    Object.assign(editing,{name,docType,note});
+    if(linkChanged){editing.link=link;editing.driveLink=link;
+     editing.driveFileId=parseDriveId(link)||'';if(!editing.driveFileId){editing.fileName='';editing.mimeType='';editing.size=0}
+     editing.source=link?'manual-link':'note'}
+    save();close();render();toast('Document updated ✓');return}
    db.docs.unshift({id:uid(),name,docType,note,link,source:link?'manual-link':'note',createdAt:Date.now()});
    save();close();render();toast('Document saved ✓');return}
   const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
@@ -274,19 +335,37 @@ function openAdd(kind){
  document.getElementById('fSave').onclick=()=>{
   if(kind==='docs'){saveDocument();return}
   const name=document.getElementById('fName').value.trim();if(!name)return toast('Enter name');
-  if(kind==='money'){const amt=+document.getElementById('fAmt').value;if(!amt)return toast('Enter amount');
-   db.money.push({id:uid(),type,name,amount:amt,date:document.getElementById('fDate').value,emi:document.getElementById('fEmi').checked,dueDay:+document.getElementById('fDate').value.slice(8)||1})}
-  else if(kind==='reminders')db.reminders.push({id:uid(),name,when:document.getElementById('fNote').value,done:false});
-  else db[kind].push({id:uid(),name,note:document.getElementById('fNote').value});
-  save();close();render();toast('Saved ✓')};
+  if(kind==='money'){const amt=+document.getElementById('fAmt').value;if(!(amt>0))return toast('Enter amount more than 0');
+   const vals={type,name,amount:amt,date:document.getElementById('fDate').value||localToday(),emi:document.getElementById('fEmi').checked,dueDay:+document.getElementById('fDate').value.slice(8)||1};
+   if(editing)Object.assign(editing,vals);else db.money.push({id:uid(),...vals})}
+  else if(kind==='reminders'){const vals={name,when:document.getElementById('fNote').value.trim()};
+   if(editing)Object.assign(editing,vals);else db.reminders.push({id:uid(),...vals,done:false})}
+  else{const vals={name,note:document.getElementById('fNote').value.trim()};
+   if(editing)Object.assign(editing,vals);else db[kind].push({id:uid(),...vals})}
+  save();close();render();toast(editing?'Updated ✓':'Saved ✓')};
 }
+function openQuickAdd(){
+ const sheet=document.getElementById('sheet');
+ const opts=[['money','💰','Money — income / expense'],['docs','📁','Document'],['reminders','🔔','Reminder'],
+  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical note'],['school','🎒','School note']];
+ sheet.innerHTML=`<div class="panel"><h2>Add…</h2><div class="quickgrid">
+ ${opts.map(o=>`<button type="button" class="quickbtn" data-quick="${o[0]}"><span>${o[1]}</span>${o[2]}</button>`).join('')}</div>
+ <button class="ghost" id="quickCancel">Cancel</button></div>`;
+ sheet.hidden=false;document.body.classList.add('sheetopen');
+ const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
+ document.getElementById('quickCancel').onclick=close;
+ sheet.querySelectorAll('[data-quick]').forEach(b=>b.onclick=()=>openAdd(b.dataset.quick))}
+document.getElementById('sheet').addEventListener('click',e=>{
+ if(e.target.id==='sheet'){e.target.hidden=true;document.body.classList.remove('sheetopen')}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){
+ const sh=document.getElementById('sheet');sh.hidden=true;document.body.classList.remove('sheetopen')}});
 document.getElementById('settingsBtn').onclick=()=>{screen='settings';render();scrollTo(0,0)};
 function openFileBackup(){
  const sheet=document.getElementById('sheet');
  sheet.innerHTML=`<div class="panel"><h2>Backup</h2>
  <button class="primary" id="exp">Export backup JSON</button>
  <label>Import backup (merges, keeps current data)</label><input id="imp" type="file" accept=".json,application/json">
- <button class="ghost" id="cls">Close</button><p style="color:#9fd8c9">Data saved on this phone. Export regularly to Drive.</p></div>`;
+ <button class="ghost" id="cls">Close</button><p style="color:#9fd8c9">Data saved on this phone. Export keeps a JSON copy you can import on any phone — import merges and never deletes current data.</p></div>`;
  sheet.hidden=false;document.getElementById('cls').onclick=()=>sheet.hidden=true;
  document.getElementById('exp').onclick=()=>{const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(backupObject(),null,2)],{type:'application/json'}));
@@ -313,7 +392,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:11,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:12,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
@@ -324,7 +403,7 @@ function mergeBackup(raw){
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
  if(incoming.settings&&String(incoming.settings.familyName||'').trim())
   db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=11;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=12;
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
 let gisPromise=null;
