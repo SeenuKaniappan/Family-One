@@ -1,7 +1,7 @@
 'use strict';
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
-// v22: dynamic/custom sections. Empty sections for the document types found in
+// v23: document-type auto-routing on import. v22: dynamic/custom sections. Empty sections for the document types found in
 // Seenu/Harini mail+Drive; any unknown Excel sheet also creates its own section.
 const DEFAULT_SECTIONS=[['vehicles','Vehicles','🚗'],['loans','Loans','🏦'],
 ['property','Property','🏡'],['employment','Employment','💼'],['education','Education','🎓'],
@@ -41,7 +41,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:22,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:23,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -62,7 +62,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=22;
+db.version=23;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -152,7 +152,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v22';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v23';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -642,7 +642,7 @@ function bindSyncUI(){
  document.querySelectorAll('[data-remove-member]').forEach(b=>
   b.onclick=()=>syncRemoveMember(b.dataset.removeMember));
 }
-window.FamilyOneSync={canDelete,guardDelete,makeInviteCode,inviteLink,stableStringify,buildMasterImport,executeMasterImport,ensureSection,sectionById,customList,listForKind,openAddSection,getMasterImport:()=>masterImport,_setMasterImportForTest:v=>{masterImport=v},
+window.FamilyOneSync={classifyDocumentSection,canDelete,guardDelete,makeInviteCode,inviteLink,stableStringify,buildMasterImport,executeMasterImport,ensureSection,sectionById,customList,listForKind,openAddSection,getMasterImport:()=>masterImport,_setMasterImportForTest:v=>{masterImport=v},
  applyRemoteDocs,localSyncRecords,syncCardHtml,getState:()=>syncState,isIOSorSafari,
  syncAuthError,setSyncStatus,getFbUser:()=>fbUser,
  _setFbUserForTest:u=>{fbUser=u;syncAuthChecking=false;syncAuthBusy=false},
@@ -856,7 +856,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v22 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v23 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -998,7 +998,7 @@ function render(){
  <div class="settingsbox"><h3>🗑️ Trash</h3><p>${db.trash.length} deleted item${db.trash.length===1?'':'s'} kept for 30 days. Restore anything deleted by mistake.</p>
  <button type="button" class="ghost" data-go="trash">Open Trash</button></div>
  <div class="settingsbox"><h3>📊 Master Excel import</h3>
- <p>Download the master Excel sheet, fill all details, upload it here, check preview, then tap Execute Import. Any extra sheet (e.g. Vehicles, Loans, Property) automatically creates that section in the app and imports its rows (Name / Owner / Date / Expiry / Link / Note). Import merges only — existing data is never deleted, duplicates are skipped, and auto backup runs after import.</p>
+ <p>Download the master Excel sheet, fill all details, upload it here, check preview, then tap Execute Import. Any extra sheet (e.g. Vehicles, Loans, Property) automatically creates that section in the app and imports its rows (Name / Owner / Date / Expiry / Link / Note / Amount). Documents-sheet rows also auto-route by document type/name to Identity Documents, Vehicles, Loans, Property, Employment, Education, Insurance, Bank, Tax, Certificates, Medical or School — only general documents stay in Documents. Import merges only — existing data is never deleted, duplicates are skipped, and auto backup runs after import.</p>
  <p class="hint">Images: embedded Excel images are not extracted. Paste a Google Drive image/document link in the Image / Document Link column, or upload the image in the app after import.</p>
  <button type="button" class="primary" id="masterTemplate">⬇ Download Master Excel Template</button>
  <label>Upload filled Excel / CSV</label>
@@ -1012,7 +1012,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v22</p></div>`}
+ <p class="footer">Family One v23</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Documents: the Drive file itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1607,6 +1607,29 @@ function parseCsv(text){
  return rows}
 const MASTER_SHEETS={family:'people',people:'people',documents:'docs',docs:'docs',medical:'medical',
  school:'school',homework:'homework',money:'money',bills:'bills',reminders:'reminders'};
+// v23: route a Documents-sheet row to its respective section by type/name,
+// so Aadhaar/PAN/licence/passport -> Identity Documents, RC -> Vehicles,
+// vehicle/life/health insurance -> Insurance, loan -> Loans, sale deed/
+// property tax/EB -> Property, TCS/payslip/offer/resume -> Employment,
+// Form 16/ITR -> Tax, degree -> Education, school certificate -> Certificates,
+// bank passbook/statement -> Bank, prescription/medical -> Medical,
+// school fee/homework-type -> School. Only general documents stay in Documents.
+function classifyDocumentSection(name,docType,note){
+ const s=(String(name||'')+' '+String(docType||'')+' '+String(note||'')).toLowerCase();
+ if(/^(seenu|harini) .*documents.*folder|general documents/.test(s))return'Documents';
+ if(/vaccinat|medical certificate|prescription|ointment|skin allergy|skin treatment|vomiting|medical folder|medical bill/.test(s))return'Medical';
+ if(/vehicle insurance|car insurance|car policy|life insurance|health insurance|tata aia|\blic\b|e-policy|insurance policy|premium receipt/.test(s))return'Insurance';
+ if(/\brc book\b|nexon ev rc|\bpuc\b|vehicle registration/.test(s))return'Vehicles';
+ if(/\bloan\b|tata capital/.test(s))return'Loans';
+ if(/sale deed|\bmodt\b|property tax|property \/ house|property\/house|tneb|\beb bill\b|eb connection/.test(s))return'Property';
+ if(/form 16|\bitr\b|income tax/.test(s))return'Tax';
+ if(/\btcs\b|offer letter|payslip|joining documents|resume|employment/.test(s))return'Employment';
+ if(/degree certificate|b\.e certificate|m\.e certificate/.test(s))return'Education';
+ if(/school certificate|higher secondary|matriculation|math fair|social fair|heritage club/.test(s))return'Certificates';
+ if(/aadhaar|aadhar|\bpan\b|driving licen[cs]e|passport|voter|ration card|birth certificate|marriage certificate/.test(s))return'Identity Documents';
+ if(/bank passbook|bank documents|bank statement|uco bank|axis bank statement/.test(s))return'Bank';
+ if(/school fee|noun chart|math model|grade 2|\blkg\b|nursery|story telling|slgs|habit tracker|english pronoun/.test(s))return'School';
+ return'Documents'}
 function masterSignature(kind,x){
  const n=v=>normName(v);
  switch(kind){
@@ -1628,6 +1651,13 @@ function buildMasterImport(sheets){
  const isExample=o=>Object.values(o).some(v=>/^example\b/i.test(xlStr(v)));
  const rowsFor=kind=>{const out=[];for(const [name,rows] of Object.entries(sheets))
    if(MASTER_SHEETS[xlNorm(name)]===kind)out.push(...xlRowsToObjects(rows));return out};
+ const ensureImportSection=sectionName=>{
+  const existing=db.sections.find(x=>x.name.toLowerCase()===sectionName.toLowerCase())||
+   newSections.find(x=>x.name.toLowerCase()===sectionName.toLowerCase());
+  if(existing)return existing.id;
+  const def=DEFAULT_SECTIONS.find(x=>x.name.toLowerCase()===sectionName.toLowerCase());
+  const sec=def?{...def}:{id:sectionSlug(sectionName),name:sectionName,icon:sectionIconGuess(sectionName),createdAt:Date.now()};
+  newSections.push(sec);return sec.id};
  // Family first, so school child validation can use imported relations too.
  for(const o of rowsFor('people')){
   if(isExample(o))continue;
@@ -1646,33 +1676,56 @@ function buildMasterImport(sheets){
  for(const o of rowsFor('docs')){
   if(isExample(o))continue;
   const name=xlStr(get(o,'Document Name','Name'));if(!name){if(Object.values(o).some(v=>xlStr(v)))errors.push('Documents row '+o.__row+': Document Name is required');continue}
-  const expiryDate=dateField(o,'Documents','Expiry Date');if(expiryDate===null)continue;
+  const date=dateField(o,'Documents','Date'),expiryDate=dateField(o,'Documents','Expiry Date','Expiry');
+  if(date===null||expiryDate===null)continue;
+  const amtRaw=get(o,'Amount'),amount=amtRaw===''?'' : xlAmount(amtRaw);
+  if(amount===null){errors.push('Documents row '+o.__row+': invalid Amount');continue}
   const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Drive Link','Attachment Link','Link')));
-  records.docs.push({id:uid(),name,docType:xlStr(get(o,'Document Type','Type'))||'Other',
-   owner:xlStr(get(o,'Owner'))||'Family',expiryDate,link,driveLink:link,driveFileId:parseDriveId(link)||'',
-   note:xlStr(get(o,'Note')),source:'excel-import',createdAt:Date.now()})}
+  const docType=xlStr(get(o,'Document Type','Type'))||'Other';
+  const owner=xlStr(get(o,'Owner'))||'Family',note=xlStr(get(o,'Note'));
+  // v23 auto-route by document type/name to the respective section.
+  const route=classifyDocumentSection(name,docType,note);
+  if(route==='Documents'){
+   records.docs.push({id:uid(),name,docType,owner,date,expiryDate,amount,link,driveLink:link,
+    driveFileId:parseDriveId(link)||'',note,source:'excel-import',createdAt:Date.now()})}
+  else if(route==='Medical'){
+   records.medical.push({id:uid(),name,title:name,member:owner,date,expiryDate,amount,doctor:'',
+    medicine:'',nextVisit:'',allergy:'',link,driveLink:link,driveFileId:parseDriveId(link)||'',
+    note,docType,source:'excel-import',createdAt:Date.now()})}
+  else if(route==='School'){
+   if(!childOk(owner,'Documents',o))continue;
+   records.school.push({id:uid(),name,title:name,child:owner,school:'',className:'',section:'',
+    feeAmount:amount,feeDueDate:expiryDate,examDate:'',date,teacherName:'',teacherPhone:'',
+    link,driveLink:link,driveFileId:parseDriveId(link)||'',note,docType,source:'excel-import',createdAt:Date.now()})}
+  else{
+   const secId=ensureImportSection(route);
+   if(!records.custom[secId])records.custom[secId]=[];
+   records.custom[secId].push({id:uid(),name,owner,date,expiryDate,amount,link,driveLink:link,
+    driveFileId:parseDriveId(link)||'',note,docType,source:'excel-import',createdAt:Date.now()})}}
  for(const o of rowsFor('medical')){
   if(isExample(o))continue;
-  const member=xlStr(get(o,'Family Member','Member')),title=xlStr(get(o,'Title / Reason','Title','Reason','Name'));
+  const member=xlStr(get(o,'Family Member','Member','Owner')),title=xlStr(get(o,'Title / Reason','Title','Reason','Name'));
   if(!member||!title){if(Object.values(o).some(v=>xlStr(v)))errors.push('Medical row '+o.__row+': Family Member and Title / Reason are required');continue}
-  const date=dateField(o,'Medical','Date'),nextVisit=dateField(o,'Medical','Next Visit Date');
-  if(date===null||nextVisit===null)continue;
+  const date=dateField(o,'Medical','Date'),nextVisit=dateField(o,'Medical','Next Visit Date'),expiryDate=dateField(o,'Medical','Expiry Date','Expiry');
+  if(date===null||nextVisit===null||expiryDate===null)continue;
+  const medAmtRaw=get(o,'Amount'),medAmount=medAmtRaw===''?'' : xlAmount(medAmtRaw);
+  if(medAmount===null){errors.push('Medical row '+o.__row+': invalid Amount');continue}
   const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Attachment Link','Link')));
-  records.medical.push({id:uid(),name:title,title,member,date,doctor:xlStr(get(o,'Doctor / Hospital','Doctor')),
+  records.medical.push({id:uid(),name:title,title,member,date,expiryDate,amount:medAmount,doctor:xlStr(get(o,'Doctor / Hospital','Doctor')),
    medicine:xlStr(get(o,'Medicine & Duration','Medicine')),nextVisit,allergy:xlStr(get(o,'Allergy')),
    link,driveLink:link,driveFileId:parseDriveId(link)||'',note:xlStr(get(o,'Note')),createdAt:Date.now()})}
  for(const o of rowsFor('school')){
   if(isExample(o))continue;
-  const child=xlStr(get(o,'Child')),title=xlStr(get(o,'Title','Name'));
+  const child=xlStr(get(o,'Child','Owner')),title=xlStr(get(o,'Title','Name'));
   if(!child||!title){if(Object.values(o).some(v=>xlStr(v)))errors.push('School row '+o.__row+': Child and Title are required');continue}
   if(!childOk(child,'School',o))continue;
-  const feeDueDate=dateField(o,'School','Fee Due Date'),examDate=dateField(o,'School','Exam Date');
-  if(feeDueDate===null||examDate===null)continue;
-  const feeRaw=get(o,'Fee Amount'),feeAmount=feeRaw===''?'' : xlAmount(feeRaw);
+  const feeDueDate=dateField(o,'School','Fee Due Date','Expiry Date','Expiry'),examDate=dateField(o,'School','Exam Date'),schoolDate=dateField(o,'School','Date');
+  if(feeDueDate===null||examDate===null||schoolDate===null)continue;
+  const feeRaw=get(o,'Fee Amount','Amount'),feeAmount=feeRaw===''?'' : xlAmount(feeRaw);
   if(feeAmount===null){errors.push('School row '+o.__row+': invalid Fee Amount');continue}
   const link=safeLink(xlStr(get(o,'Image / Document Link (Google Drive)','Image/Document Link','Attachment Link','Link')));
   records.school.push({id:uid(),name:title,title,child,school:xlStr(get(o,'School Name','School')),
-   className:xlStr(get(o,'Class')),section:xlStr(get(o,'Section')),feeAmount,feeDueDate,examDate,
+   className:xlStr(get(o,'Class')),section:xlStr(get(o,'Section')),feeAmount,feeDueDate,examDate,date:schoolDate,
    teacherName:xlStr(get(o,'Teacher Name')),teacherPhone:xlStr(get(o,'Teacher Phone')),
    link,driveLink:link,driveFileId:parseDriveId(link)||'',note:xlStr(get(o,'Note')),createdAt:Date.now()})}
  for(const o of rowsFor('homework')){
@@ -1742,7 +1795,7 @@ function buildMasterImport(sheets){
    records.custom[secId].push({id:uid(),name,
     owner:xlStr(get(o,'Owner','Family Member','Member','For Whom','Whose'))||'Family',
     date,expiryDate,amount,link,driveLink:link,driveFileId:parseDriveId(link)||'',
-    note:xlStr(get(o,'Note')),source:'excel-import',createdAt:Date.now()})}}
+    note:xlStr(get(o,'Note')),docType:xlStr(get(o,'Document Type','Type')),source:'excel-import',createdAt:Date.now()})}}
  // Duplicate detection against existing data and within the file.
  let duplicates=0;const dupCounts={};
  for(const kind of Object.keys(records)){if(kind==='custom')continue;
@@ -1916,7 +1969,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings)delete data.settings.lock; // PIN never leaves this phone
- return{app:'Family One',version:22,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:23,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -1944,7 +1997,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=22;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=23;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
