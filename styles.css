@@ -136,3 +136,4 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .sheetfoot{display:flex;gap:10px}.sheetfoot .primary{flex:1;margin:0}.sheetfoot .ghost{flex:0 0 34%;margin:0}
 .panel{scroll-padding-bottom:110px}
 #toast .undobtn{pointer-events:auto}
+#schoolSearch{margin:4px 0 10px;min-height:50px}

@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const COLLECTIONS=['money','people','docs','reminders','medical','school','bills','trash'];
+const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
 const OWNERS=['Family','Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Other'];
 const MEMBERS=['Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Family','Other'];
 // v14: full Medical form (member/date/doctor/medicine/next visit/allergy/attachment);
@@ -25,10 +25,10 @@ const DOC_TYPES=['Aadhaar','PAN','Driving Licence','Passport','Voter ID','Ration
 // records (timestamp uids) are always preserved.
 const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
-reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],bills:[],trash:[]};
+reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
 const emptyDb=()=>({version:14,settings:{familyName:''},money:[],people:[],
-docs:[],reminders:[],medical:[],school:[],bills:[],trash:[]});
+docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
 if(!db||typeof db!=='object'||Array.isArray(db))db=emptyDb();
@@ -42,7 +42,11 @@ if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
 db.version=14;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
-const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
+let appReady=false,drivePromptShown=false;
+const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
+const save=()=>{saveLocal();scheduleDriveAuto();
+ if(appReady&&!driveState.connected&&!drivePromptShown){drivePromptShown=true;
+  setTimeout(()=>toast('☁️ Not backed up — connect Google Drive in Settings for auto backup'),600)}};
 const fmt=n=>(+n<0?'−₹':'₹')+Math.abs(Math.round(n)).toLocaleString('en-IN');
 const localToday=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
@@ -72,9 +76,20 @@ const medSub=m=>[medMember(m)?'👤 '+medMember(m):'',m.date?fmtDate(m.date):'',
 const personSub=p=>[p.relation,p.dob?'🎂 '+fmtDate(p.dob):'',p.phone?'📞 '+p.phone:'',
  p.bloodGroup?'🩸 '+p.bloodGroup:'',p.emergency?'Emergency: '+p.emergency:'',p.note||''].filter(Boolean).join(' · ');
 const schoolTitle=m=>m.title||m.name||'School note';
-const schoolSub=m=>[m.child?'👤 '+m.child:'',m.school,m.className?'Class '+m.className:'',
+const schoolSub=m=>[m.child?'👤 '+m.child:'',m.school,m.className?'Class '+m.className+(m.section?' · Section '+m.section:''):'',
  +m.feeAmount?'Fee '+fmt(m.feeAmount):'',m.feeDueDate?'Fee due '+fmtDate(m.feeDueDate):'',
- m.examDate?'📝 Exam '+fmtDate(m.examDate):'',m.teacherPhone?'📞 '+m.teacherPhone:'',m.note||''].filter(Boolean).join(' · ');
+ m.examDate?'📝 Exam '+fmtDate(m.examDate):'',m.teacherName?'Teacher: '+m.teacherName:'',
+ m.teacherPhone?'📞 '+m.teacherPhone:'',m.fileName?'📎 '+m.fileName:(docLink(m)?'📎 Attachment saved':''),m.note||''].filter(Boolean).join(' · ');
+const schoolAlerts=()=>{const out=[];
+ db.school.forEach(m=>{const f=daysTo(m.feeDueDate),e=daysTo(m.examDate);
+  if(f!==null&&f<=7)out.push({m,n:f,label:(f<0?'⚠️ Fee was due ':'💰 Fee due ')+(f===0?'today':f>0?'in '+f+' day'+(f>1?'s':''):'')+' · '+fmtDate(m.feeDueDate)+(+m.feeAmount?' · '+fmt(m.feeAmount):'')});
+  if(e!==null&&e<=7)out.push({m,n:e,label:(e<0?'📝 Exam was ':'📝 Exam ')+(e===0?'today':e>0?'in '+e+' day'+(e>1?'s':''):'')+' · '+fmtDate(m.examDate)})});
+ return out.sort((a,b)=>a.n-b.n)};
+const hwPending=()=>db.homework.filter(h=>!h.done);
+const hwToday=()=>hwPending().filter(h=>(h.dueDate||h.date||'')<=localToday());
+const hwSub=h=>[h.child?'👤 '+h.child:'',h.subject,h.date?fmtDate(h.date):'',
+ h.dueDate&&h.dueDate!==h.date?'Due '+fmtDate(h.dueDate):'',h.repeat&&h.repeat!=='once'?'repeats '+h.repeat:'',
+ docLink(h)?'📎 Attachment':'',h.note||''].filter(Boolean).join(' · ');
 const memberSelect=(id,current)=>`<select id="${id}"><option value="">Select member</option>${MEMBERS.map(o=>`<option ${current===o?'selected':''}>${o}</option>`).join('')}</select>
  <input id="${id}Custom" placeholder="Custom name" value="${current&&!MEMBERS.includes(current)?esc(current):''}" ${current&&!MEMBERS.includes(current)?'':'hidden'}>`;
 const reminderText=r=>{const parts=[];if(r.date)parts.push(fmtDate(r.date)+(r.time?' '+r.time:''));else if(r.when)parts.push(r.when);
@@ -139,7 +154,7 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
-let screen='home',moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All';
+let screen='home',moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All';
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
@@ -154,6 +169,7 @@ function render(){
   const expiring=db.docs.map(d=>({d,e:expiryInfo(d)})).filter(x=>x.e&&x.e.n<=30).sort((a,b)=>a.e.n-b.e.n);
   const due7=billsDue7(),due7Total=due7.reduce((a,b)=>a+ +b.amount,0),bk=backupHomeText();
   const visits=db.medical.map(m=>({m,v:nextVisitInfo(m)})).filter(x=>x.v&&x.v.n<=7).sort((a,b)=>a.v.n-b.v.n);
+  const sAlerts=schoolAlerts(),hwT=hwToday();
   const nextRem=db.reminders.find(r=>!r.done);
   const card=(go,icon,title,line1,line2)=>`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
   const mt=monthTotals();
@@ -166,6 +182,8 @@ function render(){
   <button type="button" class="statusstrip" data-go="settings"><span>${bk[0]}</span><small>${esc(bk[1])}</small></button>
   ${expiring.length?`<button type="button" class="alertstrip" data-go="docs"><b>⚠️ ${expiring.length} document${expiring.length>1?'s':''} expiring soon / expired</b><small>${expiring.slice(0,3).map(x=>esc(x.d.name)+' ('+esc(docOwner(x.d))+') — '+esc(x.e.label)).join('<br>')}</small></button>`:''}
   ${visits.length?`<button type="button" class="alertstrip" data-go="medical"><b>🏥 ${visits.length} medical next visit${visits.length>1?'s':''} due soon</b><small>${visits.slice(0,3).map(x=>esc(medMember(x.m)||medTitle(x.m))+' — '+esc(x.v.label)).join('<br>')}</small></button>`:''}
+  ${sAlerts.length?`<button type="button" class="alertstrip" data-go="school"><b>🎒 School fee / exam due soon</b><small>${sAlerts.slice(0,3).map(x=>esc(x.m.child||schoolTitle(x.m))+' — '+esc(x.label)).join('<br>')}</small></button>`:''}
+  ${hwT.length?`<button type="button" class="alertstrip" data-go="school"><b>📚 ${hwT.length} homework pending today</b><small>${hwT.slice(0,3).map(h=>esc(h.child||'')+' '+esc(h.subject||'')+' — '+esc(h.task||h.name)).join('<br>')}</small></button>`:''}
   ${due7.length?`<button type="button" class="alertstrip" data-go="money"><b>🧾 ${due7.length} bill${due7.length>1?'s':''} due in next 7 days — ${fmt(due7Total)}</b><small>${due7.map(b=>esc(b.name)+' '+fmt(b.amount)+' · due '+billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})).join('<br>')}</small></button>`:''}
   ${!isStandalone()&&!db.settings.installDismissed?`<div class="guide"><div class="guidehead"><b>📲 Install Family One on your phone</b><button type="button" class="smallbtn" id="installHide">Hide</button></div>
    <p class="hint">${/iPhone|iPad/.test(navigator.userAgent)?'In Safari tap Share ⬆️ → Add to Home Screen → Add. Then open Family One from your home screen like an app.':'Tap the browser menu ⋮ → Install app / Add to Home screen.'}</p>
@@ -178,7 +196,7 @@ function render(){
   ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
   ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
-  ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note')}
+  ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
   </div><p class="footer">Family One v14 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
@@ -225,9 +243,17 @@ function render(){
  ${db.medical.length>1?'<input id="medSearch" type="search" placeholder="🔍 Search medical — name, doctor, medicine…" aria-label="Search medical records">':''}<div id="medList">`+
   rows(db.medical,m=>`<div class="row docrow" data-member="${esc(medMember(m))}" data-search="${esc((medTitle(m)+' '+medMember(m)+' '+(m.doctor||'')+' '+(m.medicine||'')+' '+(m.allergy||'')+' '+(m.note||'')).toLowerCase())}"><span class="docname">🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}<button type="button" class="docbtn" data-edit-kind="medical" data-edit-id="${esc(m.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="medical" data-del-id="${esc(m.id)}">Delete</button></span></div>`,'No medical records yet — tap Add above')+
   `<div class="row empty" id="medNoMatch" hidden>No medical record matches your search.</div></div>`}
- if(screen==='school'){h=`<button class="primary" data-add="school">+ Add school note</button>
- <p class="hint">Child, school, class, fees, exam date and teacher phone.</p>`+
-  rows(db.school,m=>`<div class="row"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span>${actBtns('school',m.id)}</div>`,'No school notes yet — tap Add above')}
+ if(screen==='school'){const kids=[...new Set(db.school.map(m=>m.child).filter(Boolean))];
+  const hwSorted=[...db.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)||String(a.dueDate||a.date).localeCompare(String(b.dueDate||b.date)));
+  h=`<div class="guide"><div class="guidehead"><b>📚 Homework — ${hwToday().length} pending today · ${hwPending().length} pending total</b></div>
+  <button class="primary" data-add="homework">+ Add homework</button>
+  ${rows(hwSorted,h=>`<div class="row ${h.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(h.id)}"><span>${h.done?'✅':'📚'} ${esc(h.task||h.name)}<small>${esc(hwSub(h))}</small></span><em>${h.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(h)?`<a class="smallbtn" href="${esc(docLink(h))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',h.id)}</span></div>`,'No homework yet — tap Add homework')}</div>
+  <button class="primary" data-add="school">+ Add school note</button>
+ <p class="hint">Child, school, class/section, fees, exam, teacher and homework — all in one note.</p>
+ ${kids.length>1?`<div class="chips wrapchips">${['All',...kids].map(o=>`<button type="button" class="chip ${schoolFilter===o?'on':''}" data-school-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
+ ${db.school.length>1?'<input id="schoolSearch" type="search" placeholder="🔍 Search school — fees, exam, teacher…" aria-label="Search school notes">':''}<div id="schoolList">`+
+  rows(db.school,m=>`<div class="row docrow" data-child="${esc(m.child||'')}" data-search="${esc((schoolTitle(m)+' '+(m.child||'')+' '+(m.school||'')+' '+(m.className||'')+' '+(m.teacherName||'')+' '+(m.note||'')).toLowerCase())}"><span class="docname">🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}<button type="button" class="docbtn" data-edit-kind="school" data-edit-id="${esc(m.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="school" data-del-id="${esc(m.id)}">Delete</button></span></div>`,'No school notes yet — tap Add above')+
+  `<div class="row empty" id="schoolNoMatch" hidden>No school note matches your search.</div></div>`}
  if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
@@ -266,7 +292,7 @@ function render(){
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
  <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
  ${installPrompt&&!isStandalone()?'<button type="button" class="primary" id="installNow2">Install app</button>':''}
- <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.trash.length} in trash.</p>
+ <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
  <p class="footer">Family One v14</p></div>`}
@@ -298,6 +324,19 @@ function render(){
   const nm=document.getElementById('medNoMatch');if(nm)nm.hidden=shown>0};
  if(ms)ms.oninput=applyMedFilter;
  if(medFilter!=='All')applyMedFilter();
+ document.querySelectorAll('[data-hw-toggle]').forEach(b=>b.onclick=()=>{const h=db.homework.find(x=>x.id===b.dataset.hwToggle);if(!h)return;
+  if(!h.done&&h.repeat&&h.repeat!=='once'){const adv=iso=>{const d=new Date((iso||localToday())+'T00:00:00');
+    do{d.setDate(d.getDate()+1)}while(h.repeat==='weekdays'&&(d.getDay()===0||d.getDay()===6));
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+   h.date=adv(h.date);h.dueDate=adv(h.dueDate||h.date);toast('Done ✓ Next homework: '+fmtDate(h.dueDate))}
+  else h.done=!h.done;save();render()});
+ document.querySelectorAll('[data-school-filter]').forEach(b=>b.onclick=()=>{schoolFilter=b.dataset.schoolFilter;render()});
+ const ss=document.getElementById('schoolSearch');
+ const applySchoolFilter=()=>{const q=ss?ss.value.trim().toLowerCase():'';let shown=0;
+  document.querySelectorAll('#schoolList .docrow').forEach(r=>{const hit=(!q||r.dataset.search.includes(q))&&(schoolFilter==='All'||r.dataset.child===schoolFilter);r.hidden=!hit;if(hit)shown++});
+  const nm=document.getElementById('schoolNoMatch');if(nm)nm.hidden=shown>0};
+ if(ss)ss.oninput=applySchoolFilter;
+ if(schoolFilter!=='All')applySchoolFilter();
  document.querySelectorAll('[data-bill-paid]').forEach(b=>b.onclick=()=>toggleBillPaid(b.dataset.billPaid));
  document.querySelectorAll('[data-trash-restore]').forEach(b=>b.onclick=()=>{const t=db.trash.find(x=>x.id===b.dataset.trashRestore);
   if(!t)return;db[t.kind].push(t.item);db.trash=db.trash.filter(x=>x.id!==t.id);save();render();toast('Restored ✓')});
@@ -339,7 +378,7 @@ save();render();toast('Settings saved ✓')};
  const ls=document.getElementById('lockSave');if(ls)ls.onclick=()=>setPinLock();
  const ln=document.getElementById('lockNow');if(ln)ln.onclick=()=>lockApp();
  const lo=document.getElementById('lockOff');if(lo)lo.onclick=async()=>{const pin=prompt('Enter current PIN to turn off lock');if(pin===null)return;
-  if(await verifyPin(pin)){delete db.settings.lock;save();render();toast('PIN lock off')}else toast('Wrong PIN')};
+  if(await verifyPin(pin)){delete db.settings.lock;saveLocal();render();toast('PIN lock off')}else toast('Wrong PIN')};
  prepareDrive();
  const dc=document.getElementById('driveConnect');if(dc)dc.onclick=ev=>backupAllToDrive(ev.currentTarget);
  const dbn=document.getElementById('driveBackupNow');if(dbn)dbn.onclick=ev=>backupAllToDrive(ev.currentTarget);
@@ -392,7 +431,7 @@ async function setPinLock(){const a=document.getElementById('lockPin1').value.tr
   if(!await verifyPin(cur))return toast('Wrong current PIN')}
  const salt=Math.random().toString(36).slice(2)+Date.now().toString(36);
  db.settings.lock={salt,hash:await pinHash(a,salt),mins:+document.getElementById('lockMins').value};
- save();render();toast('PIN lock set ✓ Remember your PIN')}
+ saveLocal();render();toast('PIN lock set ✓ Remember your PIN')}
 let lockTimer=null;
 function armAutoLock(){clearTimeout(lockTimer);const mins=db.settings.lock?.mins;
  if(db.settings.lock&&mins>0)lockTimer=setTimeout(lockApp,mins*60000)}
@@ -412,7 +451,7 @@ function openAdd(kind,editId){
  const sheet=document.getElementById('sheet');
  const editing=editId?(db[kind]||[]).find(x=>x.id===editId):null;
  let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
- const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',bills:'Add bill / EMI'};
+ const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',homework:'Add homework',bills:'Add bill / EMI'};
  sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${titles[kind].replace(/^Add /,'')}</h2>
  ${kind==='money'?`<div class="seg"><button id="segE" class="${type==='expense'?'on':''}">Expense</button><button id="segI" class="${type==='income'?'on':''}">Income</button></div>
  <label id="fCatLabel">${type==='income'?'Income category':'Expense category'}</label>
@@ -453,6 +492,15 @@ function openAdd(kind,editId){
  <label>Category</label><select id="fBillCat">${BILL_CATS.map(c=>`<option ${editing&&editing.category===c?'selected':''}>${c}</option>`).join('')}</select>
  <label>Remind before due</label><select id="fBillRemind">${[0,1,3,7].map(d=>`<option value="${d}" ${editing&&+editing.remindDays===d?'selected':''}>${d===0?'On due day':d+' day(s) before'}</option>`).join('')}</select>
  <p class="hint">Marking paid will ask before adding an expense entry, so money is never counted twice.</p>`
+ :kind==='homework'?`<label>Child</label>${memberSelect('fChild',editing?(editing.child||''):'Harini')}
+ <label>Date</label><input id="fHwDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
+ <label>Subject</label><input id="fSubject" value="${editing?esc(editing.subject||''):''}" placeholder="e.g. Maths / English / Tamil">
+ <label>Homework task</label><textarea id="fName" rows="2" placeholder="e.g. Page 24, questions 1–5">${editing?esc(editing.task||editing.name||''):''}</textarea>
+ <label>Due date</label><input id="fHwDue" type="date" value="${editing?esc(editing.dueDate||''):localToday()}">
+ <label>Repeat</label><select id="fHwRepeat">${[['once','Once'],['weekdays','Every weekday (Mon–Fri)'],['daily','Every day']].map(x=>`<option value="${x[0]}" ${editing&&editing.repeat===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>
+ <label>Attachment / photo link (optional)</label>
+ <input id="fLink" inputmode="url" placeholder="Paste Google Drive / photo link" value="${editing?esc(docLink(editing)):''}">
+ <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional">${editing?esc(editing.note||''):''}</textarea>`
  :kind==='people'?`<label>Name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="e.g. Harini">
  <label>Relation</label><input id="fRelation" value="${editing?esc(editing.relation||''):''}" placeholder="e.g. Daughter / Wife / Mother">
  <label>Date of birth</label><input id="fDob" type="date" value="${editing?esc(editing.dob||''):''}">
@@ -484,11 +532,25 @@ function openAdd(kind,editId){
  <label>Title</label><input id="fName" value="${editing?esc(schoolTitle(editing)):''}" placeholder="e.g. Term fees / Maths exam">
  <label>School name</label><input id="fSchool" value="${editing?esc(editing.school||''):''}" placeholder="School name">
  <label>Class</label><input id="fClass" value="${editing?esc(editing.className||''):''}" placeholder="e.g. 2nd standard">
+ <label>Section</label><input id="fSection" value="${editing?esc(editing.section||''):''}" placeholder="e.g. A">
  <label>Fee amount ₹ (optional)</label><input id="fFeeAmt" type="number" inputmode="numeric" value="${editing?esc(editing.feeAmount||''):''}">
  <label>Fee due date</label><input id="fFeeDue" type="date" value="${editing?esc(editing.feeDueDate||''):''}">
  <label>Exam date</label><input id="fExam" type="date" value="${editing?esc(editing.examDate||''):''}">
+ <label>Teacher name</label><input id="fTeacherName" value="${editing?esc(editing.teacherName||''):''}" placeholder="Class teacher">
  <label>Teacher phone</label><input id="fTeacherPhone" type="tel" inputmode="tel" value="${editing?esc(editing.teacherPhone||''):''}">
- <label>Note</label><textarea id="fNote" rows="2" placeholder="Homework, events, anything useful">${editing?esc(editing.note||''):''}</textarea>`}
+ <p class="hint big-hint">Attachment (optional): fee receipt / report card — choose from phone to upload to Drive, or paste a Drive link.</p>
+ ${editing&&docLink(editing)?`<p class="fileinfo">📎 Saved attachment: ${esc(editing.fileName||'Open link')} — <a href="${esc(docLink(editing))}" target="_blank" rel="noopener" style="color:#f2c14e">Open</a>. Choosing a new file replaces it.</p>`:''}
+ <div class="uploadgrid">
+ <label class="uploadbtn" for="fFile" id="docPick">📁<b>Choose file</b><small>Receipt / report card</small></label>
+ <label class="uploadbtn" for="fCamera" id="docCamera">📷<b>Take photo</b><small>Use camera now</small></label></div>
+ <input class="fileinput" id="fFile" type="file" accept="*/*">
+ <input class="fileinput" id="fCamera" type="file" accept="image/*" capture="environment">
+ <p id="fFileInfo" class="fileinfo" role="status" aria-live="polite">No file chosen. You can save without an attachment.</p>
+ <button type="button" class="ghost" id="fFileRemove" hidden>Remove chosen file</button>
+ <label>Or paste Google Drive link (optional)</label>
+ <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
+ <label>Homework / event note</label><textarea id="fNote" rows="2" placeholder="Homework, events, anything useful">${editing?esc(editing.note||''):''}</textarea>
+ <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`}
  <div class="sheetfoot"><button class="primary" id="fSave">${editing?'Save changes':'Save'}</button><button class="ghost" id="fCancel">Cancel</button></div></div>`;
  sheet.hidden=false;document.body.classList.add('sheetopen');const panel=sheet.querySelector('.panel');if(panel)panel.scrollTop=0;prepareDrive();
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
@@ -511,7 +573,7 @@ function openAdd(kind,editId){
  [['fMember'],['fChild']].forEach(([id])=>{const sel=document.getElementById(id),cust=document.getElementById(id+'Custom');
   if(sel&&cust){if(sel.value==='Other')cust.hidden=false;
    sel.onchange=()=>{cust.hidden=sel.value!=='Other';if(!cust.hidden)cust.focus()}}});
- if(kind==='docs'||kind==='medical'){
+ if(kind==='docs'||kind==='medical'||kind==='school'){
   const fi=document.getElementById('fFile'),fc=document.getElementById('fCamera'),
    info=document.getElementById('fFileInfo'),rm=document.getElementById('fFileRemove'),
    saveBtn=document.getElementById('fSave');
@@ -519,7 +581,7 @@ function openAdd(kind,editId){
    info.textContent=chosenFile?('Chosen: '+chosenFile.name+' ('+fmtSize(chosenFile.size)+') — will upload to your Google Drive.')
     :'No file chosen. PDF, photo or any file from your phone.';
    rm.hidden=!chosenFile;
-   saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':(kind==='medical'?'Save medical record':'Save document');
+   saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':(kind==='medical'?'Save medical record':kind==='school'?'Save school note':'Save document');
    const nm=document.getElementById('fName');
    if(kind==='docs'&&chosenFile&&!nm.value.trim())nm.value=chosenFile.name.replace(/\.[^.]+$/,'')};
   if(kind==='docs'){
@@ -536,7 +598,7 @@ function openAdd(kind,editId){
   document.getElementById('docCamera').addEventListener('click',()=>{fc.value='';info.textContent='Opening camera… take photo.';st.textContent=''});
   fi.onchange=()=>setFile(fi.files[0]);fc.onchange=()=>setFile(fc.files[0]);
   rm.onclick=()=>{fi.value='';fc.value='';setFile(null)};
-  saveBtn.textContent=kind==='medical'?'Save medical record':'Save document'}
+  saveBtn.textContent=kind==='medical'?'Save medical record':kind==='school'?'Save school note':'Save document'}
  function saveDocument(){
   const nameEl=document.getElementById('fName');
   let name=nameEl.value.trim();
@@ -616,9 +678,48 @@ function openAdd(kind,editId){
     ?'Google sign-in is ready now. Tap Upload again.':friendlyDriveError(e);
    status.textContent=msg+' Tap Upload to retry, or remove the file and save without attachment.';
    toast('Upload failed')})}
+ function saveSchool(){
+  const title=document.getElementById('fName').value.trim();
+  if(!title)return toast('Enter title');
+  const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
+  if(linkRaw&&!link)return toast('Enter a valid link');
+  const vals={name:title,title,child:memberValue('fChild'),
+   school:document.getElementById('fSchool').value.trim(),className:document.getElementById('fClass').value.trim(),
+   section:document.getElementById('fSection').value.trim(),feeAmount:+document.getElementById('fFeeAmt').value||'',
+   feeDueDate:document.getElementById('fFeeDue').value||'',examDate:document.getElementById('fExam').value||'',
+   teacherName:document.getElementById('fTeacherName').value.trim(),
+   teacherPhone:document.getElementById('fTeacherPhone').value.trim(),note:document.getElementById('fNote').value.trim()};
+  if(!chosenFile){
+   if(editing){const linkChanged=link!==docLink(editing);Object.assign(editing,vals);
+    if(linkChanged){editing.link=link;editing.driveLink=link;editing.driveFileId=parseDriveId(link)||'';
+     if(!editing.driveFileId)editing.fileName=''}
+    save();close();render();toast('School note updated ✓');return}
+   db.school.unshift({id:uid(),...vals,link,driveLink:link,driveFileId:parseDriveId(link)||'',createdAt:Date.now()});
+   save();close();render();toast('School note saved ✓');return}
+  const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
+  btn.disabled=true;btn.textContent='Opening Google sign-in…';
+  status.textContent='Opening Google sign-in… choose your account. If Google shows origin error for '+location.origin+', that origin must be added in Google Cloud Console.';
+  let tokenPromise;
+  try{tokenPromise=ensureTokenFromTap()}
+  catch(e){btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   status.textContent='Google sign-in is ready now. Tap Upload again.';return}
+  tokenPromise.then(async()=>{
+   btn.textContent='Uploading to Google Drive…';status.textContent='Uploading '+chosenFile.name+' to your Google Drive…';
+   const meta=await uploadDocumentToDrive(chosenFile);
+   const att={link:meta.webViewLink||link,driveLink:meta.webViewLink||'',driveFileId:meta.id,
+    fileName:meta.name||chosenFile.name,mimeType:meta.mimeType||chosenFile.type||'',size:+meta.size||chosenFile.size||0,uploadedAt:Date.now()};
+   if(editing)Object.assign(editing,vals,att);
+   else db.school.unshift({id:uid(),...vals,...att,createdAt:Date.now()});
+   save();close();render();toast('School note saved ✓ Attachment in Google Drive')})
+  .catch(e=>{btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   const msg=String(e&&e.message||e).includes('gis_just_loaded')
+    ?'Google sign-in is ready now. Tap Upload again.':friendlyDriveError(e);
+   status.textContent=msg+' Tap Upload to retry, or remove the file and save without attachment.';
+   toast('Upload failed')})}
  document.getElementById('fSave').onclick=()=>{
   if(kind==='docs'){saveDocument();return}
   if(kind==='medical'){saveMedical();return}
+  if(kind==='school'){saveSchool();return}
   const name=document.getElementById('fName').value.trim();if(!name)return toast('Enter name');
   if(kind==='money'){const amt=+document.getElementById('fAmt').value;if(!(amt>0))return toast('Enter amount more than 0');
    let category=document.getElementById('fCategory').value;
@@ -635,6 +736,13 @@ function openAdd(kind,editId){
    const vals={name,amount:amt,dueDay:Math.min(31,Math.max(1,+document.getElementById('fDueDay').value||1)),
     category:document.getElementById('fBillCat').value,remindDays:+document.getElementById('fBillRemind').value};
    if(editing)Object.assign(editing,vals);else db.bills.push({id:uid(),...vals,paidMonths:[]})}
+  else if(kind==='homework'){const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
+   if(linkRaw&&!link)return toast('Enter a valid link');
+   const vals={name,task:name,child:memberValue('fChild'),date:document.getElementById('fHwDate').value||localToday(),
+    subject:document.getElementById('fSubject').value.trim(),dueDate:document.getElementById('fHwDue').value||document.getElementById('fHwDate').value||localToday(),
+    repeat:document.getElementById('fHwRepeat').value,link,driveLink:link,driveFileId:parseDriveId(link)||'',
+    note:document.getElementById('fNote').value.trim()};
+   if(editing)Object.assign(editing,vals);else db.homework.unshift({id:uid(),...vals,done:false,createdAt:Date.now()})}
   else if(kind==='people'){const vals={name,relation:document.getElementById('fRelation').value.trim(),
     dob:document.getElementById('fDob').value||'',phone:document.getElementById('fPhone').value.trim(),
     bloodGroup:document.getElementById('fBlood').value,emergency:document.getElementById('fEmergency').value.trim(),
@@ -653,7 +761,7 @@ function openAdd(kind,editId){
 function openQuickAdd(){
  const sheet=document.getElementById('sheet');
  const opts=[['money','💰','Money — income / expense'],['bills','🧾','Bill / EMI due date'],['docs','📁','Document'],['reminders','🔔','Reminder'],
-  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['school','🎒','School note']];
+  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['school','🎒','School note'],['homework','📚','Homework']];
  sheet.innerHTML=`<div class="panel"><h2>Add…</h2><div class="quickgrid">
  ${opts.map(o=>`<button type="button" class="quickbtn" data-quick="${o[0]}"><span>${o[1]}</span>${o[2]}</button>`).join('')}</div>
  <button class="ghost" id="quickCancel">Cancel</button></div>`;
@@ -698,7 +806,8 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:14,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){const data=clone(db);if(data.settings)delete data.settings.lock; // PIN never leaves this phone
+ return{app:'Family One',version:14,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ');
@@ -841,8 +950,9 @@ async function runDriveBackup(){
   setDriveMsg('');toast('Everything backed up to Google Drive ✓');return true;
  }catch(e){driveState.pendingSync=true;saveDriveState();
   setDriveMsg('Backup pending ('+(e.message||e)+'). Tap Backup again to reconnect.');return false}
- finally{driveBusy=false;if(screen==='settings')render();
+ finally{driveBusy=false;if(screen==='settings'||screen==='home')render();
   if(driveQueued){driveQueued=false;scheduleDriveAuto()}}}
+window.addEventListener('online',()=>{if(driveState.connected&&driveState.pendingSync&&driveState.autoBackupEnabled!==false)scheduleDriveAuto()});
 function scheduleDriveAuto(){
  if(!driveState.connected||driveState.autoBackupEnabled===false)return;
  driveState.pendingSync=true;saveDriveState();
@@ -896,8 +1006,8 @@ async function restoreFromDrive(btn){
   const raw=JSON.parse(txt);if(!confirm(backupPreview(raw))){setDriveMsg('Restore cancelled. Current data unchanged.');return}
   const added=mergeBackup(raw);
   localStorage.setItem(KEY,JSON.stringify(db)); // merge only, never deletes current data
-  driveMsg='';render();toast('Restored from Drive ✓ ('+added+' new records)');
-  scheduleDriveAuto();
+  driveMsg='';driveState.pendingSync=false;saveDriveState();render();
+  toast('Restored from Drive ✓ ('+added+' new records)');
  }catch(e){const msg=String(e?.message||e).includes('gis_just_loaded')
    ?'Google sign-in is ready now. Tap Restore again.':friendlyDriveError(e);
   setDriveMsg('Restore did not work. '+msg+' Current data unchanged.');toast('Restore failed')}
@@ -1009,7 +1119,8 @@ function openImportDrive(){
   save();close();screen='docs';render();toast('Imported from Drive link ✓')};
 }
 window.FamilyOneDocs={shareDoc,downloadDoc,openPrintDoc,docDownloadUrl,docDriveId};
-window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,backupPreview,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId};
+window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,backupPreview,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId,scheduleDriveAuto};
 
-save();render();checkNotifications();armAutoLock();if(db.settings.lock)lockApp();
+saveLocal();render();appReady=true;checkNotifications();armAutoLock();if(db.settings.lock)lockApp();
+if(driveState.connected&&driveState.pendingSync)scheduleDriveAuto(); // retry pending backup on open
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
