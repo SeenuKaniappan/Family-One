@@ -49,6 +49,8 @@ const save=()=>{saveLocal();scheduleDriveAuto();
  if(appReady&&!driveState.connected&&!drivePromptShown){drivePromptShown=true;
   setTimeout(()=>toast('☁️ Not backed up — connect Google Drive in Settings for auto backup'),600)}};
 const fmt=n=>(+n<0?'−₹':'₹')+Math.abs(Math.round(n)).toLocaleString('en-IN');
+const balCls=n=>+n>0?'pos':+n<0?'neg':'zero';
+const signedFmt=n=>(+n>0?'+':+n<0?'−':'')+fmt(Math.abs(n));
 const localToday=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
 let installPrompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
@@ -218,7 +220,7 @@ function render(){
   ${nextRem?`<button class="nexttoday" data-go="reminders"><span>Next today</span><b>${esc(nextRem.name)} · ${esc(reminderText(nextRem))}</b><em>›</em></button>`:''}
   <h3 class="allcards">All cards</h3>
   <div class="cards">
-  ${card('money','💰','Money',`Balance ${fmt(t.b)}`,`This month: in ${fmt(mt.i)} · out ${fmt(mt.e)}`)}
+  ${card('money','💰','Money',`<span class="${balCls(t.b)}">Balance ${signedFmt(t.b)}</span>`,`This month: <span class="pos">in +${fmt(mt.i)}</span> · <span class="neg">out −${fmt(mt.e)}</span>`)}
   ${card('family','👨‍👩‍👧‍👦','Family',db.people.length?db.people.map(x=>esc(x.name)).slice(0,4).join(' · '):'No members yet',db.people.length?`${db.people.length} members`:'Tap to add family')}
   ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
@@ -233,9 +235,9 @@ function render(){
   const catTotals={};db.money.filter(m=>m.type==='expense'&&String(m.date||'').slice(0,7)===localToday().slice(0,7))
    .forEach(m=>{const c=m.category||'Other expense';catTotals[c]=(catTotals[c]||0)+ +m.amount});
   const topCats=Object.entries(catTotals).sort((a,b)=>b[1]-a[1]).slice(0,3);
-  h=`<div class="hero"><small>Balance (all entries)</small><b>${fmt(t.b)}</b><span>Income ${fmt(t.i)} · Expense ${fmt(t.e)}</span>
-  <span class="herosub">This month: income ${fmt(mt.i)} · expense ${fmt(mt.e)} · balance ${fmt(mt.b)}</span>
-  ${topCats.length?`<span class="herosub">Top expense: ${topCats.map(x=>esc(x[0])+' '+fmt(x[1])).join(' · ')}</span>`:''}</div>
+  h=`<div class="hero"><small>Balance (all entries)</small><b class="${balCls(t.b)}">${signedFmt(t.b)}</b><span class="pos">Income +${fmt(t.i)}</span> · <span class="neg">Expense −${fmt(t.e)}</span>
+  <span class="herosub">This month: <span class="pos">income +${fmt(mt.i)}</span> · <span class="neg">expense −${fmt(mt.e)}</span> · <span class="${balCls(mt.b)}">balance ${signedFmt(mt.b)}</span></span>
+  ${topCats.length?`<span class="herosub neg">Top expense: ${topCats.map(x=>esc(x[0])+' −'+fmt(x[1])).join(' · ')}</span>`:''}</div>
  <button class="primary" data-add="money">+ Add income / expense</button>
  <button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
  <h3>Bills &amp; EMI due dates</h3>
@@ -243,7 +245,7 @@ function render(){
  <div class="chips">${mf.map(x=>`<button type="button" class="chip ${moneyFilter===x[0]?'on':''}" data-mfilter="${x[0]}">${x[1]}</button>`).join('')}</div>
  ${usedCats.length?`<label>Category filter</label><select id="moneyCatFilter"><option>All</option>${usedCats.map(c=>`<option ${moneyCatFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`:''}
  <h3>${moneyFilter==='emi'?'EMI list':'Entries'}</h3>
- ${rows(list,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span></button><span class="rowend"><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
+ ${rows(list,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span></button><span class="rowend"><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
    moneyFilter==='emi'?'No EMI yet — tap Add above and tick Monthly EMI':'No entries here yet — tap Add above')}`}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>
  <p class="hint">Tap a name to see everything related to that person — documents, medical, school, homework and reminders.</p>`+
@@ -315,7 +317,7 @@ function render(){
   +sec('homework','📚','Homework',[...rel.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),x=>`<div class="row ${x.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(x.id)}"><span>${x.done?'✅':'📚'} ${esc(x.task||x.name)}<small>${esc(hwSub(x))}</small></span><em>${x.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(x)?`<a class="smallbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',x.id)}</span></div>`,'No homework yet')
   +sec('reminders','🔔','Reminders',[...rel.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet')
   +sec('money','💰','Bills & money',rel.bills,b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay}${billPaid(b)?' · paid this month':' · not paid'}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No linked bills')
-  +rows(rel.money,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}</small></span><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>${actBtns('money',m.id)}</div>`,'No linked money entries')}
+  +rows(rel.money,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}</small></span><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>${actBtns('money',m.id)}</div>`,'No linked money entries')}
  if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
