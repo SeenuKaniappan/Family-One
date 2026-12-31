@@ -2,6 +2,7 @@
 const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school'];
 // v6: no hardcoded seed/sample data. New users start completely empty.
+// v9: Import from Google Drive (Picker if API key set, else app-created list + paste link).
 // v8: iPhone-native label file pickers, upload first, sticky save, GIS timeout/origin help.
 // v7: Documents upload file/photo to user's Google Drive (or manual link).
 // Known seed ids shipped in v1-v5, removed on migration; user-added
@@ -10,7 +11,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1']};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:8,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:9,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -23,7 +24,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=8;
+db.version=9;
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(db));scheduleDriveAuto()};
 const fmt=n=>'₹'+Math.round(n).toLocaleString('en-IN');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -65,7 +66,8 @@ function render(){
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>`+
   rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0])}</i><div><b>${esc(p.name)}</b><span>${esc(p.note)}</span></div></div>`,'No family members yet — tap Add above')}
  if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>
- <p class="hint">Upload a file or photo to your Google Drive, or save a Drive / manual link.</p>`+
+ <button type="button" class="ghost importbtn" id="importDrive">⬇️ Import from Google Drive</button>
+ <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>`+
   rows(db.docs,d=>`<div class="row docrow"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn danger" data-del-doc="${d.id}">Delete</button></span></div>`,'No documents yet — tap Add above')}
  if(screen==='reminders'){h=`<button class="primary" data-add="reminders">+ Add reminder</button>`+
   rows(db.reminders,r=>`<button class="row ${r.done?'done':''}" data-toggle="${r.id}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(r.when)}</small></span><em>${r.done?'Done':'Tap done'}</em></button>`,'No reminders yet — tap Add above')}
@@ -92,6 +94,10 @@ function render(){
  <label>Custom Google OAuth Client ID (optional)</label>
  <input id="driveClientId" value="${esc(driveState.clientId||'')}" placeholder="Leave blank for built-in">
  <button type="button" class="ghost" id="driveClientSave">Save Client ID</button>
+ <label>Google Picker API key (optional, for Import from Drive)</label>
+ <input id="pickerApiKey" value="${esc(driveState.pickerApiKey||'')}" placeholder="Leave blank to use list + paste link">
+ <button type="button" class="ghost" id="pickerKeySave">Save Picker API key</button>
+ <p>With a Picker API key, Import opens Google's file picker so you can choose any file in your Drive. Without it, Import lists files this app created/uploaded (drive.file permission) and you can paste a Drive link for other files. To get a key: Google Cloud Console → enable Google Picker API → Credentials → Create API key.</p>
  <p>If Google shows an origin error, add this site origin to the OAuth client's Authorized JavaScript origins in Google Cloud Console.</p></details></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>`}
  app.innerHTML=h;
@@ -110,6 +116,7 @@ save();render();prepareDrive();toast('Deleted')}});
  document.querySelectorAll('[data-del-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.delDoc);
   if(confirm('Delete this document record?'+(d&&d.driveFileId?' The file stays in your Google Drive.':''))){
    db.docs=db.docs.filter(x=>x.id!==b.dataset.delDoc);save();render();toast('Document deleted')}});
+ const imp=document.getElementById('importDrive');if(imp)imp.onclick=()=>openImportDrive();
  const saveSettings=document.getElementById('saveSettings');
  if(saveSettings)saveSettings.onclick=()=>{db.settings.familyName=document.getElementById('familyName').value.trim();
 
@@ -122,6 +129,7 @@ save();render();toast('Settings saved ✓')};
  const dr=document.getElementById('driveRestore');if(dr)dr.onclick=ev=>restoreFromDrive(ev.currentTarget);
  const dd=document.getElementById('driveDisconnect');if(dd)dd.onclick=()=>disconnectDrive();
  const da=document.getElementById('driveAuto');if(da)da.onchange=()=>{driveState.autoBackupEnabled=da.checked;saveDriveState();toast('Auto backup '+(da.checked?'ON':'OFF'));if(da.checked)scheduleDriveAuto();render()};
+ const pks=document.getElementById('pickerKeySave');if(pks)pks.onclick=()=>{driveState.pickerApiKey=document.getElementById('pickerApiKey').value.trim();saveDriveState();toast(driveState.pickerApiKey?'Picker API key saved':'Picker API key cleared')};
  const dcs=document.getElementById('driveClientSave');if(dcs)dcs.onclick=()=>{driveState.clientId=document.getElementById('driveClientId').value.trim();driveTokenClient=null;driveTokenClientFor='';saveDriveState();prepareDrive();toast('Client ID saved')};
 }
 function openAdd(kind){
@@ -236,7 +244,7 @@ const DEFAULT_DRIVE_CLIENT_ID='328388463158-veackjlp5017sm5n6kvk54v6pb4lshpm.app
 let driveState={};try{driveState=JSON.parse(localStorage.getItem(DRIVE_KEY))||{}}catch{driveState={}}
 driveState={clientId:String(driveState.clientId||''),connected:driveState.connected===true,
  fileId:String(driveState.fileId||''),lastSyncedAt:+driveState.lastSyncedAt||0,
- pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false};
+ pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false,pickerApiKey:String(driveState.pickerApiKey||'')};
 let driveToken='',driveTokenExp=0,driveTokenClient=null,driveTokenClientFor='',driveTimer=null,driveBusy=false,driveQueued=false,driveMsg='';
 const saveDriveState=()=>localStorage.setItem(DRIVE_KEY,JSON.stringify(driveState));
 const driveClientId=()=>driveState.clientId.trim()||DEFAULT_DRIVE_CLIENT_ID;
@@ -244,7 +252,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  driveState.connected?('Connected ✅ Auto backup '+(driveState.autoBackupEnabled?'ON':'OFF')+(driveState.pendingSync?' · backup pending':''))
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
-function backupObject(){return{app:'Family One',version:8,exportedAt:new Date().toISOString(),data:clone(db)}}
+function backupObject(){return{app:'Family One',version:9,exportedAt:new Date().toISOString(),data:clone(db)}}
 function mergeBackup(raw){
  const incoming=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!incoming||typeof incoming!=='object')throw new Error('bad_backup');
@@ -255,7 +263,7 @@ function mergeBackup(raw){
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
  if(incoming.settings&&String(incoming.settings.familyName||'').trim())
   db.settings={...db.settings,...incoming.settings,familyName:String(incoming.settings.familyName).trim()};
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=8;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=9;
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
 let gisPromise=null;
@@ -430,7 +438,108 @@ function disconnectDrive(){
  driveState.connected=false;driveState.fileId='';driveState.pendingSync=false;driveState.lastSyncedAt=0;driveMsg='';
  saveDriveState();render();toast('Drive disconnected');
  try{if(t&&window.google?.accounts?.oauth2?.revoke)google.accounts.oauth2.revoke(t,()=>{})}catch{}}
-window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState};
+
+// ---- Import from Google Drive (v9) ----
+// Google Picker needs a developer API key (Settings → Advanced). With a key,
+// Picker + drive.file lets the user choose ANY Drive file and grants access
+// to the chosen files. Without a key, drive.file can only list files this
+// app created/uploaded, so we list those + offer paste-link import.
+let pickerPromise=null;
+function loadPicker(){
+ if(window.google?.picker)return Promise.resolve();
+ if(pickerPromise)return pickerPromise;
+ pickerPromise=new Promise((res,rej)=>{
+  const load=()=>gapi.load('picker',{callback:res,onerror:()=>{pickerPromise=null;rej(new Error('picker_load_failed'))}});
+  if(window.gapi?.load)return load();
+  let sc=document.querySelector('script[src="https://apis.google.com/js/api.js"]');
+  if(!sc){sc=document.createElement('script');sc.src='https://apis.google.com/js/api.js';sc.async=true;document.head.appendChild(sc)}
+  const t=setTimeout(()=>{pickerPromise=null;rej(new Error('picker_timeout'))},15000);
+  sc.addEventListener('load',()=>{clearTimeout(t);load()},{once:true});
+  sc.addEventListener('error',()=>{clearTimeout(t);pickerPromise=null;rej(new Error('picker_load_failed'))},{once:true})});
+ return pickerPromise}
+const driveAppId=()=>{const m=driveClientId().match(/^(\d+)-/);return m?m[1]:''};
+function saveImportedDoc(meta){
+ if(db.docs.some(d=>d.driveFileId&&d.driveFileId===meta.id))return false;
+ const link=meta.webViewLink||meta.url||('https://drive.google.com/file/d/'+meta.id+'/view');
+ db.docs.unshift({id:uid(),name:(meta.name||'Drive file').replace(/\.[^.]+$/,''),note:'',
+  link,driveLink:link,driveFileId:meta.id,fileName:meta.name||'',
+  mimeType:meta.mimeType||'',size:+meta.size||+meta.sizeBytes||0,
+  importedAt:Date.now(),source:'drive-import',createdAt:Date.now()});
+ return true}
+async function listAppDriveFiles(){
+ const q=encodeURIComponent("trashed=false and name!='"+DRIVE_FILE+"'");
+ const r=await driveFetch('https://www.googleapis.com/drive/v3/files?q='+q+
+  '&fields=files(id,name,mimeType,size,modifiedTime,webViewLink)&spaces=drive&orderBy=modifiedTime desc&pageSize=50');
+ if(!r.ok)throw new Error('drive_list_'+r.status);
+ return (await r.json()).files||[]}
+const parseDriveId=s=>{s=String(s||'');const m=s.match(/\/file\/d\/([\w-]+)/)||s.match(/[?&]id=([\w-]+)/)||s.match(/\/d\/([\w-]+)/);return m?m[1]:''};
+function openImportDrive(){
+ const sheet=document.getElementById('sheet');
+ sheet.innerHTML=`<div class="panel"><h2>Import from Google Drive</h2>
+ <p class="hint big-hint">${driveState.pickerApiKey?'Tap below to open Google Picker and choose files from your Drive.':'Choose a file this app uploaded to Drive, or paste a Drive link below.'}</p>
+ <button type="button" class="primary" id="impStart">${driveState.pickerApiKey?'📁 Open Google Picker':'☁️ Show my Drive files'}</button>
+ <p id="impStatus" role="status" aria-live="polite" class="hint"></p>
+ <div id="impList"></div>
+ <label>Or paste Google Drive link</label>
+ <input id="impLink" inputmode="url" placeholder="https://drive.google.com/file/d/…">
+ <label>Name (optional)</label><input id="impName" placeholder="Auto from Drive if possible">
+ <button type="button" class="ghost" id="impLinkBtn">Import from link</button>
+ <p class="hint">${driveState.pickerApiKey?'Only files you choose are added. Nothing is copied — the document stays in your Drive.':'Why only some files? For privacy (drive.file), this app can see only files it created/uploaded. Paste a link for other files, or add a free Google Picker API key in Settings → Advanced to choose any Drive file.'}</p>
+ <div class="sheetfoot"><button type="button" class="ghost" id="impClose">Close</button></div></div>`;
+ sheet.hidden=false;document.body.classList.add('sheetopen');
+ const panel=sheet.querySelector('.panel');if(panel)panel.scrollTop=0;prepareDrive();
+ if(driveState.pickerApiKey)loadPicker().catch(()=>{});
+ const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
+ document.getElementById('impClose').onclick=close;
+ const status=document.getElementById('impStatus'),list=document.getElementById('impList');
+ const finish=n=>{if(n>0){save();close();screen='docs';render();toast('Imported '+n+' document'+(n>1?'s':'')+' ✓')}
+  else status.textContent='That file is already in Documents.'};
+ document.getElementById('impStart').onclick=async ev=>{
+  const btn=ev.currentTarget;btn.disabled=true;status.textContent='Opening Google sign-in…';
+  let tokenP;try{tokenP=ensureTokenFromTap()}catch(e){btn.disabled=false;
+   status.textContent='Google sign-in is ready now. Tap again.';return}
+  try{
+   const token=await tokenP;
+   if(driveState.pickerApiKey){
+    status.textContent='Opening Google Picker…';await loadPicker();
+    const view=new google.picker.DocsView().setIncludeFolders(true).setSelectFolderEnabled(false);
+    new google.picker.PickerBuilder().addView(view).setOAuthToken(token)
+     .setDeveloperKey(driveState.pickerApiKey).setAppId(driveAppId())
+     .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+     .setCallback(d=>{
+       if(d.action===google.picker.Action.PICKED){
+        let n=0;(d.docs||[]).forEach(f=>{if(saveImportedDoc(f))n++});finish(n)}
+       else if(d.action===google.picker.Action.CANCEL){btn.disabled=false;status.textContent='Picker closed. Nothing imported.'}})
+     .build().setVisible(true);
+    btn.disabled=false;return}
+   status.textContent='Loading files this app uploaded to Drive…';
+   const files=await listAppDriveFiles();btn.disabled=false;
+   if(!files.length){status.textContent='No app-uploaded files found yet. Upload a document first, or paste a Drive link below.';list.innerHTML='';return}
+   status.textContent='Tap Import on a file:';
+   list.innerHTML=files.map(f=>{const have=db.docs.some(d=>d.driveFileId===f.id);
+    return `<div class="row docrow"><span>☁️ ${esc(f.name)}<small>${esc([f.size?fmtSize(f.size):'',f.modifiedTime?new Date(f.modifiedTime).toLocaleDateString('en-IN'):''].filter(Boolean).join(' · '))}</small></span><button type="button" class="docbtn" data-imp="${esc(f.id)}" ${have?'disabled':''}>${have?'✓ Imported':'Import'}</button></div>`}).join('');
+   list.querySelectorAll('[data-imp]').forEach(b=>b.onclick=()=>{
+    const f=files.find(x=>x.id===b.dataset.imp);finish(saveImportedDoc(f)?1:0)});
+  }catch(e){btn.disabled=false;status.textContent=friendlyDriveError(e)}};
+ document.getElementById('impLinkBtn').onclick=async ev=>{
+  const btn=ev.currentTarget,raw=document.getElementById('impLink').value.trim(),
+   link=safeLink(raw),name=document.getElementById('impName').value.trim();
+  if(!raw||!link){status.textContent='Paste a valid Google Drive link.';return}
+  const id=parseDriveId(raw);
+  if(id&&db.docs.some(d=>d.driveFileId===id)){status.textContent='That file is already in Documents.';return}
+  btn.disabled=true;status.textContent='Checking Drive link…';
+  let meta=null;
+  if(id){try{await ensureTokenFromTap();
+    const r=await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,mimeType,size,webViewLink');
+    if(r.ok)meta=await r.json()}catch(e){}}
+  btn.disabled=false;
+  if(meta){if(name)meta.name=name;finish(saveImportedDoc(meta)?1:0);return}
+  // No metadata access (drive.file): still save the link record.
+  db.docs.unshift({id:uid(),name:name||'Drive document',note:'',link,driveLink:link,
+   driveFileId:id||'',source:'drive-import',importedAt:Date.now(),createdAt:Date.now()});
+  save();close();screen='docs';render();toast('Imported from Drive link ✓')};
+}
+window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId};
 
 save();render();
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
