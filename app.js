@@ -3,7 +3,7 @@ const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
 const OWNERS=['Family','Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Other'];
 const MEMBERS=['Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Family','Other'];
-// v18: iPhone sign-in fix — redirect result handled on every load, errors visible.
+// v19: iPhone sign-in fix — redirect result handled on every load, errors visible.
 // v17: Family Sync (Firebase) — one master admin, members cannot delete.
 // v16: School/Homework only for son/daughter/child members.
 // v15: tappable family member detail — everything related to that person in one place.
@@ -31,7 +31,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:18,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:19,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -44,7 +44,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=18;
+db.version=19;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -210,8 +210,10 @@ async function initSync(){
     syncState.userName=redirectUser.displayName||'';saveSyncState();
     if(!syncAuthToastShown){syncAuthToastShown=true;toast('Signed in ✓ '+ (redirectUser.email||''))}
     if(screen==='settings'||screen==='home')render()}
-   else if(redirectError){syncAuthBusy=false;syncAuthChecking=false;setAuthPending(null);
-    syncAuthError(redirectError)}
+   else if(redirectError){syncAuthBusy=false;syncAuthChecking=false;setAuthPending(null);syncShowPopupRetry=true;
+    if(/initial state|sessionStorage|storage-partition/i.test(String(redirectError.message||'')))
+     setSyncStatus('⚠️ Google redirect sign-in could not finish in this browser (missing initial state). Tap “Try popup sign-in instead” — popup is the recommended method now.');
+    else syncAuthError(redirectError)}
    else if(pending){
     // We sent the user to Google but came back with no result and no user:
     // Safari storage partitioning can drop the redirect state. Say so
@@ -258,7 +260,7 @@ async function syncSignIn(mode){
  if(fbUser){syncAuthBusy=false;setSyncStatus('');render();return}
  const provider=new f.authM.GoogleAuthProvider();
  provider.setCustomParameters({prompt:'select_account'});
- const useRedirect=mode==='redirect'||(mode!=='popup'&&isIOSorSafari());
+ const useRedirect=mode==='redirect'; // v19: popup first on Android/desktop/iOS; redirect only explicit fallback (storage-partitioned browsers break redirect state)
  try{
   if(useRedirect){
    // iPhone Safari: popup is unreliable (and our async SDK load loses the
@@ -278,12 +280,10 @@ async function syncSignIn(mode){
   const code=e&&e.code||'';
   if(code==='auth/popup-blocked'||code==='auth/operation-not-supported-in-this-environment'||
      code==='auth/cancelled-popup-request'){
-   // Popup cannot work here: fall back to the redirect flow automatically.
-   setSyncStatus('Popup was blocked — opening Google sign-in page instead…');
-   if(screen==='settings')render();
-   try{setAuthPending({at:Date.now(),mode:'redirect'});
-    await f.authM.signInWithRedirect(f.auth,provider);return}
-   catch(e2){setAuthPending(null);syncAuthError(e2)}}
+   // Do NOT auto-redirect: storage-partitioned browsers lose redirect
+   // initial state (missing initial state / sessionStorage inaccessible).
+   syncShowPopupRetry=true;
+   setSyncStatus('⚠️ Google sign-in popup was blocked ('+code+'). Allow popups for this site, then tap “Try popup sign-in instead”.')}
   else if(code==='auth/popup-closed-by-user'){
    syncShowPopupRetry=true;
    setSyncStatus('⚠️ Google sign-in window closed before finishing (auth/popup-closed-by-user). Tap Sign in with Google to try again, or “Try popup sign-in instead”.')}
@@ -294,7 +294,7 @@ function syncAuthError(e){
  syncAuthBusy=false;syncAuthChecking=false;syncShowPopupRetry=true;
  const code=e&&e.code||'';
  if(code==='auth/unauthorized-domain')
-  setSyncStatus('⚠️ This site is not yet allowed in Firebase (auth/unauthorized-domain). Master admin: Firebase Console → Authentication → Settings → Authorized domains → add seenukaniappan.github.io');
+  setSyncStatus('⚠️ This site is not yet allowed in Firebase (auth/unauthorized-domain). Master admin: Firebase Console → Authentication → Settings → Authorized domains → add seenukaniappan.github.io (and appassets.androidplatform.net for the Android app)');
  else setSyncStatus('⚠️ Sign-in failed ('+(code||'error')+')'+(e&&e.message?': '+e.message:'')+'. Check internet and tap Sign in with Google again.');
  if(screen==='settings'||screen==='home')render()}
 async function syncSignOut(){
@@ -748,7 +748,7 @@ function render(){
   ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v18 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v19 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -888,7 +888,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v18</p></div>`}
+ <p class="footer">Family One v19</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Documents: the Drive file itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(t.kind)} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1684,7 +1684,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings)delete data.settings.lock; // PIN never leaves this phone
- return{app:'Family One',version:18,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:19,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ');
@@ -1702,7 +1702,7 @@ function mergeBackup(raw){
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock; // never let a restore change this phone's PIN
   if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=18;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=19;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
