@@ -3,6 +3,7 @@ const KEY='familyOneV1';
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
 const OWNERS=['Family','Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Other'];
 const MEMBERS=['Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Family','Other'];
+// v15: tappable family member detail — everything related to that person in one place.
 // v14: full Medical form (member/date/doctor/medicine/next visit/allergy/attachment);
 // Family (relation/DOB/phone/blood/emergency) and School (child/class/fees/exam) expanded too.
 const INCOME_CATS=['Salary','Rent income','Car shed income','Business','Interest','Refund','Other income'];
@@ -27,7 +28,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:14,settings:{familyName:''},money:[],people:[],
+const emptyDb=()=>({version:15,settings:{familyName:''},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[]});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -40,7 +41,7 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
-db.version=14;
+db.version=15;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -90,7 +91,7 @@ const hwToday=()=>hwPending().filter(h=>(h.dueDate||h.date||'')<=localToday());
 const hwSub=h=>[h.child?'👤 '+h.child:'',h.subject,h.date?fmtDate(h.date):'',
  h.dueDate&&h.dueDate!==h.date?'Due '+fmtDate(h.dueDate):'',h.repeat&&h.repeat!=='once'?'repeats '+h.repeat:'',
  docLink(h)?'📎 Attachment':'',h.note||''].filter(Boolean).join(' · ');
-const memberSelect=(id,current)=>`<select id="${id}"><option value="">Select member</option>${MEMBERS.map(o=>`<option ${current===o?'selected':''}>${o}</option>`).join('')}</select>
+const memberSelect=(id,current)=>`<select id="${id}"><option value="">Select member</option>${MEMBERS.map(o=>`<option ${current===o||(o==='Other'&&current&&!MEMBERS.includes(current))?'selected':''}>${o}</option>`).join('')}</select>
  <input id="${id}Custom" placeholder="Custom name" value="${current&&!MEMBERS.includes(current)?esc(current):''}" ${current&&!MEMBERS.includes(current)?'':'hidden'}>`;
 const reminderText=r=>{const parts=[];if(r.date)parts.push(fmtDate(r.date)+(r.time?' '+r.time:''));else if(r.when)parts.push(r.when);
  if(r.repeat&&r.repeat!=='once')parts.push('repeats '+r.repeat);
@@ -103,6 +104,32 @@ const billNextDue=b=>{const now=new Date(),day=Math.min(31,Math.max(1,+b.dueDay|
 const billDueIn=b=>Math.round((billNextDue(b)-new Date(new Date().toDateString()))/864e5);
 const billPaid=(b,ym=localToday().slice(0,7))=>(b.paidMonths||[]).includes(ym);
 const billsDue7=()=>db.bills.filter(b=>!billPaid(b)&&billDueIn(b)<=7);
+const normName=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const NAME_GROUPS=[['pranava vel','pranavavel','pranava','pranav vel','pranav'],
+ ['amma','mariammal','mariyammal','k mariyammal'],['appa','kanniappan','r kanniappan'],
+ ['seenu','seenu kanniyappan','k seenu','seenu kanniappan']];
+const nameKeys=v=>{const n=normName(v);if(!n)return[];const g=NAME_GROUPS.find(x=>x.includes(n));return g||[n]};
+const isUnassigned=v=>{const n=normName(v);return !n||n==='family'};
+function personMatches(person,value){
+ if(!person)return false;
+ if(person.id==='__family')return isUnassigned(value);
+ if(isUnassigned(value))return false;
+ const a=nameKeys(person.name),b=nameKeys(value);
+ return a.some(x=>b.includes(x))}
+function textMatchesPerson(person,...texts){
+ if(!person||person.id==='__family')return false;
+ const hay=' '+normName(texts.filter(Boolean).join(' '))+' ';
+ return nameKeys(person.name).some(k=>k.length>2&&hay.includes(' '+k+' '))}
+function relatedFor(person){
+ const byField=(list,fields)=>list.filter(x=>fields.some(f=>personMatches(person,x[f])));
+ return{
+  docs:byField(db.docs,['owner','member']),
+  medical:byField(db.medical,['member','owner']),
+  school:byField(db.school,['child','member']),
+  homework:byField(db.homework,['child','member']),
+  reminders:byField(db.reminders,['assignee','member']),
+  bills:db.bills.filter(b=>personMatches(person,b.owner)||personMatches(person,b.member)||textMatchesPerson(person,b.name,b.category)),
+  money:db.money.filter(m=>personMatches(person,m.owner)||personMatches(person,m.member)||personMatches(person,m.person)||textMatchesPerson(person,m.name,m.category))}}
 const backupHomeText=()=>{if(driveState.pendingSync)return['☁️ Backup pending','Tap to back up now — your latest changes are not in Drive yet'];
  if(!driveState.connected)return['☁️ Not backed up','Tap to connect Google Drive — data is only on this phone'];
  if(driveState.lastSyncedAt&&new Date(driveState.lastSyncedAt).toDateString()===new Date().toDateString())
@@ -154,8 +181,8 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
-let screen='home',moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All';
-const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['trash','🗑️','Trash']];
+let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All';
+const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
 const actBtns=(kind,id)=>`<span class="rowactions"><button type="button" class="smallbtn" data-edit-kind="${kind}" data-edit-id="${esc(id)}">✏️ Edit</button><button type="button" class="smallbtn danger" data-del-kind="${kind}" data-del-id="${esc(id)}">Delete</button></span>`;
@@ -198,7 +225,7 @@ function render(){
   ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record')}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v14 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v15 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -212,16 +239,19 @@ function render(){
  <button class="primary" data-add="money">+ Add income / expense</button>
  <button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
  <h3>Bills &amp; EMI due dates</h3>
- ${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),b=>`<div class="row billrow"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay} · next ${billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}${billPaid(b)?' · paid this month':' · not paid'}${b.remindDays?' · remind '+b.remindDays+' day(s) before':''}</small></span><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No bills/EMI due dates yet — tap Add bill / EMI above')}
+ ${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay} · next ${billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}${billPaid(b)?' · paid this month':' · not paid'}${b.remindDays?' · remind '+b.remindDays+' day(s) before':''}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No bills/EMI due dates yet — tap Add bill / EMI above')}
  <div class="chips">${mf.map(x=>`<button type="button" class="chip ${moneyFilter===x[0]?'on':''}" data-mfilter="${x[0]}">${x[1]}</button>`).join('')}</div>
  ${usedCats.length?`<label>Category filter</label><select id="moneyCatFilter"><option>All</option>${usedCats.map(c=>`<option ${moneyCatFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`:''}
  <h3>${moneyFilter==='emi'?'EMI list':'Entries'}</h3>
- ${rows(list,m=>`<div class="row"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span><span class="rowend"><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
+ ${rows(list,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span></button><span class="rowend"><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
    moneyFilter==='emi'?'No EMI yet — tap Add above and tick Monthly EMI':'No entries here yet — tap Add above')}`}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>
- <p class="hint">Relation, date of birth, phone, blood group and emergency contact for each member.</p>`+
-  rows(db.people,p=>`<div class="person"><i>${esc((p.name||'?')[0].toUpperCase())}</i><div class="persontext"><b>${esc(p.name)}</b><span>${esc(personSub(p))}</span>
-   ${p.phone?`<span class="callrow"><a class="docbtn" href="tel:${esc(String(p.phone).replace(/[^+\d]/g,''))}">📞 Call</a><a class="docbtn" href="https://wa.me/${esc(String(p.phone).replace(/\D/g,''))}" target="_blank" rel="noopener">WhatsApp</a></span>`:''}</div>${actBtns('people',p.id)}</div>`,'No family members yet — tap Add above')}
+ <p class="hint">Tap a name to see everything related to that person — documents, medical, school, homework and reminders.</p>`+
+  rows(db.people,p=>{const rel=relatedFor(p),cnt=rel.docs.length+rel.medical.length+rel.school.length+rel.homework.length+rel.reminders.length;
+   return `<div class="person"><button type="button" class="personmain" data-person="${esc(p.id)}"><i>${esc((p.name||'?')[0].toUpperCase())}</i><span class="persontext"><b>${esc(p.name)}</b><span>${esc(personSub(p))}</span><span class="relcount">📁 ${rel.docs.length} docs · 🏥 ${rel.medical.length} · 🎒 ${rel.school.length} · 📚 ${rel.homework.filter(x=>!x.done).length} homework · 🔔 ${rel.reminders.filter(x=>!x.done).length}</span></span><em class="viewarrow">View ›</em></button>
+   ${p.phone?`<span class="callrow"><a class="docbtn" href="tel:${esc(String(p.phone).replace(/[^+\d]/g,''))}">📞 Call</a><a class="docbtn" href="https://wa.me/${esc(String(p.phone).replace(/\D/g,''))}" target="_blank" rel="noopener">WhatsApp</a></span>`:''}${actBtns('people',p.id)}</div>`},'No family members yet — tap Add above')+
+  (()=>{const rel=relatedFor({id:'__family',name:'Family'}),cnt=rel.docs.length+rel.medical.length+rel.school.length+rel.homework.length+rel.reminders.length;
+   return cnt?`<div class="person"><button type="button" class="personmain" data-person="__family"><i>🏠</i><span class="persontext"><b>Family / unassigned</b><span>Records with no person selected — not assigned to anyone</span><span class="relcount">📁 ${rel.docs.length} docs · 🏥 ${rel.medical.length} · 🎒 ${rel.school.length} · 📚 ${rel.homework.length} · 🔔 ${rel.reminders.length}</span></span><em class="viewarrow">View ›</em></button></div>`:''})()}
  if(screen==='docs'){h=`<button class="primary" data-add="docs">+ Add document</button>
  <button type="button" class="ghost importbtn" id="importDrive">⬇️ Import from Google Drive</button>
  <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>
@@ -229,7 +259,7 @@ function render(){
  ${db.docs.length?`<div class="chips wrapchips">${['All',...new Set(db.docs.map(docOwner))].map(o=>`<button type="button" class="chip ${docOwnerFilter===o?'on':''}" data-owner-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
  ${db.docs.length>1?`<input id="docSearch" type="search" placeholder="🔍 Search documents — Aadhaar, PAN, RC…" aria-label="Search documents">
  <p class="hint" id="docCount">${db.docs.length} documents</p>`:''}<div id="docList">`+
-  rows(db.docs,d=>`<div class="row docrow" data-owner="${esc(docOwner(d))}" data-search="${esc(((d.name||'')+' '+(d.docType||'')+' '+docOwner(d)+' '+(d.expiryDate||'')+' '+(d.note||'')+' '+(d.fileName||'')).toLowerCase())}"><span class="docname">${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button><button type="button" class="docbtn" data-edit-kind="docs" data-edit-id="${esc(d.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="docs" data-del-id="${esc(d.id)}">Delete</button></span></div>`,'No documents yet — tap Add above')+
+  rows(db.docs,d=>`<div class="row docrow" data-owner="${esc(docOwner(d))}" data-search="${esc(((d.name||'')+' '+(d.docType||'')+' '+docOwner(d)+' '+(d.expiryDate||'')+' '+(d.note||'')+' '+(d.fileName||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="docs" data-edit-id="${esc(d.id)}"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><em>›</em></button><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button><button type="button" class="docbtn" data-edit-kind="docs" data-edit-id="${esc(d.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="docs" data-del-id="${esc(d.id)}">Delete</button></span></div>`,'No documents yet — tap Add above')+
   `<div class="row empty" id="docNoMatch" hidden>No document matches your search.</div></div>`}
  if(screen==='reminders'){const sorted=[...db.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0));
   h=`<button class="primary" data-add="reminders">+ Add reminder</button>
@@ -241,7 +271,7 @@ function render(){
  <p class="hint">Doctor visit, medicine, next visit and prescription/report — all in one record.</p><p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details here.</p>
  ${medMembers.length>1?`<div class="chips wrapchips">${['All',...medMembers].map(o=>`<button type="button" class="chip ${medFilter===o?'on':''}" data-med-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
  ${db.medical.length>1?'<input id="medSearch" type="search" placeholder="🔍 Search medical — name, doctor, medicine…" aria-label="Search medical records">':''}<div id="medList">`+
-  rows(db.medical,m=>`<div class="row docrow" data-member="${esc(medMember(m))}" data-search="${esc((medTitle(m)+' '+medMember(m)+' '+(m.doctor||'')+' '+(m.medicine||'')+' '+(m.allergy||'')+' '+(m.note||'')).toLowerCase())}"><span class="docname">🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}<button type="button" class="docbtn" data-edit-kind="medical" data-edit-id="${esc(m.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="medical" data-del-id="${esc(m.id)}">Delete</button></span></div>`,'No medical records yet — tap Add above')+
+  rows(db.medical,m=>`<div class="row docrow" data-member="${esc(medMember(m))}" data-search="${esc((medTitle(m)+' '+medMember(m)+' '+(m.doctor||'')+' '+(m.medicine||'')+' '+(m.allergy||'')+' '+(m.note||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}<button type="button" class="docbtn" data-edit-kind="medical" data-edit-id="${esc(m.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="medical" data-del-id="${esc(m.id)}">Delete</button></span></div>`,'No medical records yet — tap Add above')+
   `<div class="row empty" id="medNoMatch" hidden>No medical record matches your search.</div></div>`}
  if(screen==='school'){const kids=[...new Set(db.school.map(m=>m.child).filter(Boolean))];
   const hwSorted=[...db.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)||String(a.dueDate||a.date).localeCompare(String(b.dueDate||b.date)));
@@ -252,8 +282,40 @@ function render(){
  <p class="hint">Child, school, class/section, fees, exam, teacher and homework — all in one note.</p>
  ${kids.length>1?`<div class="chips wrapchips">${['All',...kids].map(o=>`<button type="button" class="chip ${schoolFilter===o?'on':''}" data-school-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:''}
  ${db.school.length>1?'<input id="schoolSearch" type="search" placeholder="🔍 Search school — fees, exam, teacher…" aria-label="Search school notes">':''}<div id="schoolList">`+
-  rows(db.school,m=>`<div class="row docrow" data-child="${esc(m.child||'')}" data-search="${esc((schoolTitle(m)+' '+(m.child||'')+' '+(m.school||'')+' '+(m.className||'')+' '+(m.teacherName||'')+' '+(m.note||'')).toLowerCase())}"><span class="docname">🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}<button type="button" class="docbtn" data-edit-kind="school" data-edit-id="${esc(m.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="school" data-del-id="${esc(m.id)}">Delete</button></span></div>`,'No school notes yet — tap Add above')+
+  rows(db.school,m=>`<div class="row docrow" data-child="${esc(m.child||'')}" data-search="${esc((schoolTitle(m)+' '+(m.child||'')+' '+(m.school||'')+' '+(m.className||'')+' '+(m.teacherName||'')+' '+(m.note||'')).toLowerCase())}"><button type="button" class="rowmain docname" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}<button type="button" class="docbtn" data-edit-kind="school" data-edit-id="${esc(m.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="school" data-del-id="${esc(m.id)}">Delete</button></span></div>`,'No school notes yet — tap Add above')+
   `<div class="row empty" id="schoolNoMatch" hidden>No school note matches your search.</div></div>`}
+
+ if(screen==='member'){
+  const person=selectedPersonId==='__family'?{id:'__family',name:'Family / unassigned',relation:'Records with no person selected'}
+   :db.people.find(p=>p.id===selectedPersonId);
+  if(!person){screen='family';return render()}
+  const rel=relatedFor(person),prefill=person.id==='__family'?'Family':person.name;
+  const alerts=[];
+  rel.docs.forEach(d=>{const e=expiryInfo(d);if(e&&e.n<=30)alerts.push('📁 '+d.name+' — '+e.label)});
+  rel.medical.forEach(m=>{const v=nextVisitInfo(m);if(v&&v.n<=7)alerts.push('🏥 '+medTitle(m)+' — '+v.label)});
+  rel.school.forEach(m=>{const f=daysTo(m.feeDueDate),e=daysTo(m.examDate);
+   if(f!==null&&f<=7)alerts.push('🎒 Fee '+(f<0?'was due ':'due ')+fmtDate(m.feeDueDate)+(+m.feeAmount?' · '+fmt(m.feeAmount):''));
+   if(e!==null&&e<=7)alerts.push('📝 Exam '+fmtDate(m.examDate))});
+  rel.homework.filter(x=>!x.done&&(x.dueDate||x.date||'')<=localToday()).forEach(x=>alerts.push('📚 Homework pending: '+(x.subject?x.subject+' — ':'')+(x.task||x.name)));
+  rel.reminders.filter(r=>!r.done&&r.date&&r.date<=localToday()).forEach(r=>alerts.push('🔔 Reminder: '+r.name+' · '+reminderText(r)));
+  rel.bills.filter(b=>!billPaid(b)&&billDueIn(b)<=7).forEach(b=>alerts.push('🧾 '+b.name+' '+fmt(b.amount)+' due '+billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})));
+  const sec=(id,icon,title,list,fn,empty)=>`<h3 id="sec-${id}">${icon} ${title} (${list.length})</h3>`+rows(list,fn,empty);
+  const docRow=d=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="docs" data-edit-id="${esc(d.id)}"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><em>›</em></button><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button><button type="button" class="docbtn" data-edit-kind="docs" data-edit-id="${esc(d.id)}">✏️ Edit</button><button type="button" class="docbtn danger" data-del-kind="docs" data-del-id="${esc(d.id)}">Delete</button></span></div>`;
+  h=`<button type="button" class="ghost backbtn" data-go="family">‹ Back to Family</button>
+  <div class="hero memberhero"><div class="memberhead"><i>${esc((person.name||'?')[0].toUpperCase())}</i><div><b>${esc(person.name)}</b><span>${esc(personSub(person)||'Tap Edit to add relation, phone, blood group…')}</span></div></div>
+  ${person.phone?`<span class="callrow"><a class="docbtn" href="tel:${esc(String(person.phone).replace(/[^+\d]/g,''))}">📞 Call</a><a class="docbtn" href="https://wa.me/${esc(String(person.phone).replace(/\D/g,''))}" target="_blank" rel="noopener">WhatsApp</a></span>`:''}
+  ${person.id!=='__family'?`<span class="rowactions memberacts">${actBtns('people',person.id)}</span>`:''}</div>
+  <div class="countgrid">${[['docs','📁','Documents',rel.docs.length],['medical','🏥','Medical',rel.medical.length],['school','🎒','School',rel.school.length],['homework','📚','Homework',rel.homework.filter(x=>!x.done).length+' pending'],['reminders','🔔','Reminders',rel.reminders.filter(x=>!x.done).length+' pending'],['money','💰','Money / Bills',rel.money.length+rel.bills.length]].map(x=>`<a class="countchip" href="#sec-${x[0]}"><span>${x[1]}</span><b>${x[3]}</b><small>${x[2]}</small></a>`).join('')}</div>
+  ${alerts.length?`<div class="alertstrip memberalerts"><b>⚠️ Needs attention</b><small>${alerts.map(esc).join('<br>')}</small></div>`:''}
+  <h3>Quick add for ${esc(person.name)}</h3>
+  <div class="quickgrid memberquick">${[['docs','📁','Add document'],['medical','🏥','Add medical'],['school','🎒','Add school'],['homework','📚','Add homework'],['reminders','🔔','Add reminder'],['money','💰','Add money']].map(x=>`<button type="button" class="quickbtn" data-quick-person="${x[0]}" data-prefill="${esc(prefill)}"><span>${x[1]}</span>${x[2]}</button>`).join('')}</div>`
+  +sec('docs','📁','Documents',rel.docs,docRow,'No documents for '+esc(person.name)+' yet — tap Add document above')
+  +sec('medical','🏥','Medical records',rel.medical,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet')
+  +sec('school','🎒','School records',rel.school,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school records yet')
+  +sec('homework','📚','Homework',[...rel.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),x=>`<div class="row ${x.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(x.id)}"><span>${x.done?'✅':'📚'} ${esc(x.task||x.name)}<small>${esc(hwSub(x))}</small></span><em>${x.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(x)?`<a class="smallbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',x.id)}</span></div>`,'No homework yet')
+  +sec('reminders','🔔','Reminders',[...rel.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet')
+  +sec('money','💰','Bills & money',rel.bills,b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay}${billPaid(b)?' · paid this month':' · not paid'}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No linked bills')
+  +rows(rel.money,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span>${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}</small></span><em class="${m.type==='expense'?'neg':''}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>${actBtns('money',m.id)}</div>`,'No linked money entries')}
  if(screen==='settings'){h=`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
@@ -295,7 +357,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v14</p></div>`}
+ <p class="footer">Family One v15</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Documents: the Drive file itself is never deleted by Family One.</p>`+
   rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(t.kind)} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span><span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn danger" data-trash-del="${esc(t.id)}">Delete forever</button></span></div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -306,6 +368,8 @@ function render(){
    <button data-go="reminders" class="${screen==='reminders'?'on':''}">🔔<span>Remind</span></button>
    <button data-go="family" class="${screen==='family'?'on':''}">👨‍👩‍👧<span>Family</span></button>`;
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{screen=b.dataset.go;render();scrollTo(0,0)});
+ document.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>{selectedPersonId=b.dataset.person;screen='member';render();scrollTo(0,0)});
+ document.querySelectorAll('[data-quick-person]').forEach(b=>b.onclick=()=>openAdd(b.dataset.quickPerson,null,b.dataset.prefill));
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openAdd(b.dataset.add));
  document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>{const r=db.reminders.find(x=>x.id===b.dataset.toggle);
  if(!r.done&&r.repeat&&r.repeat!=='once'&&r.date){const d=new Date(r.date+'T00:00:00');
@@ -447,7 +511,7 @@ function lockApp(){if(!db.settings.lock||document.getElementById('lockOverlay'))
   else{document.getElementById('lockMsg').textContent='Wrong PIN — try again.';input.value='';input.focus()}};
  document.getElementById('unlockBtn').onclick=tryUnlock;
  input.addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()})}
-function openAdd(kind,editId){
+function openAdd(kind,editId,prefill){
  const sheet=document.getElementById('sheet');
  const editing=editId?(db[kind]||[]).find(x=>x.id===editId):null;
  let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
@@ -457,13 +521,13 @@ function openAdd(kind,editId){
  <label id="fCatLabel">${type==='income'?'Income category':'Expense category'}</label>
  <select id="fCategory"><option value="">Select ${type} category</option>${moneyCats(type).map(c=>`<option ${editing&&editing.category===c?'selected':''}>${esc(c)}</option>`).join('')}<option value="__custom" ${editing&&editing.category&&!moneyCats(type).includes(editing.category)?'selected':''}>Custom category…</option></select>
  <input id="fCategoryCustom" placeholder="Custom category name" value="${editing&&editing.category&&!moneyCats(type).includes(editing.category)?esc(editing.category):''}" ${editing&&editing.category&&!moneyCats(type).includes(editing.category)?'':'hidden'}>
- <label>Name</label><input id="fName" placeholder="e.g. EB bill" value="${editing?esc(editing.name):''}"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric" value="${editing?esc(editing.amount):''}">
+ <label>Name</label><input id="fName" placeholder="e.g. EB bill" value="${editing?esc(editing.name):(prefill&&prefill!=='Family'?esc(prefill+' '):'')}"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric" value="${editing?esc(editing.amount):''}">
  <label>Date</label><input id="fDate" type="date" value="${editing&&editing.date?esc(editing.date):localToday()}">
  <label><input id="fEmi" type="checkbox" style="width:auto" ${editing&&editing.emi?'checked':''}> Monthly EMI</label>`
  :kind==='docs'?`<label>Document type</label>
  <select id="fDocType"><option value="">Select document type</option>${DOC_TYPES.map(t=>`<option value="${esc(t)}" ${editing&&editing.docType===t?'selected':''}>${esc(t)}</option>`).join('')}</select>
- <label>Whose document?</label><select id="fOwner">${OWNERS.map(o=>`<option ${((editing?.owner)||'Family')===o?'selected':''}>${o}</option>`).join('')}</select>
- <input id="fOwnerCustom" placeholder="Custom owner name" value="${editing&&editing.owner&&!OWNERS.includes(editing.owner)?esc(editing.owner):''}" ${editing&&editing.owner&&!OWNERS.includes(editing.owner)?'':'hidden'}>
+ <label>Whose document?</label><select id="fOwner">${OWNERS.map(o=>`<option ${((editing?.owner)||prefill||'Family')===o||(o==='Other'&&!editing&&prefill&&!OWNERS.includes(prefill))?'selected':''}>${o}</option>`).join('')}</select>
+ <input id="fOwnerCustom" placeholder="Custom owner name" value="${editing&&editing.owner&&!OWNERS.includes(editing.owner)?esc(editing.owner):(!editing&&prefill&&!OWNERS.includes(prefill)?esc(prefill):'')}" ${(editing&&editing.owner&&!OWNERS.includes(editing.owner))||(!editing&&prefill&&!OWNERS.includes(prefill))?'':'hidden'}>
  <label>Expiry / renewal date (optional)</label><input id="fExpiry" type="date" value="${editing?esc(editing.expiryDate||''):''}">
  ${editing?'<p class="hint">Editing name / type / owner / expiry / link / note. The saved file stays as it is — to replace the file, add a new document.</p>':''}
  <p class="hint big-hint">Step 1: select type above. Step 2: choose from phone. Step 3: tap Upload to Drive &amp; Save below.</p>
@@ -484,7 +548,7 @@ function openAdd(kind,editId){
  <label>Time</label><input id="fRemTime" type="time" value="${editing?esc(editing.time||'09:00'):'09:00'}">
  <label>Repeat</label><select id="fRepeat">${['once','daily','weekly','monthly','yearly'].map(x=>`<option ${editing&&editing.repeat===x?'selected':''}>${x}</option>`).join('')}</select>
  <label>Remind before</label><select id="fRemindBefore">${[['same','At the time'],['1 hour','1 hour before'],['1 day','1 day before'],['7 days','7 days before']].map(x=>`<option value="${x[0]}" ${editing&&editing.remindBefore===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>
- <label>For whom?</label><select id="fAssignee">${OWNERS.map(o=>`<option ${((editing?.assignee)||'Family')===o?'selected':''}>${o}</option>`).join('')}</select>
+ <label>For whom?</label><select id="fAssignee">${OWNERS.map(o=>`<option ${((editing?.assignee)||prefill||'Family')===o?'selected':''}>${o}</option>`).join('')}</select>
  <label>Note / old text (optional)</label><input id="fNote" value="${editing?esc(editing.when||''):''}" placeholder="Optional">`
  :kind==='bills'?`<label>Bill / EMI name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="e.g. Home loan EMI">
  <label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric" value="${editing?esc(editing.amount):''}">
@@ -492,7 +556,7 @@ function openAdd(kind,editId){
  <label>Category</label><select id="fBillCat">${BILL_CATS.map(c=>`<option ${editing&&editing.category===c?'selected':''}>${c}</option>`).join('')}</select>
  <label>Remind before due</label><select id="fBillRemind">${[0,1,3,7].map(d=>`<option value="${d}" ${editing&&+editing.remindDays===d?'selected':''}>${d===0?'On due day':d+' day(s) before'}</option>`).join('')}</select>
  <p class="hint">Marking paid will ask before adding an expense entry, so money is never counted twice.</p>`
- :kind==='homework'?`<label>Child</label>${memberSelect('fChild',editing?(editing.child||''):'Harini')}
+ :kind==='homework'?`<label>Child</label>${memberSelect('fChild',editing?(editing.child||''):(prefill||'Harini'))}
  <label>Date</label><input id="fHwDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
  <label>Subject</label><input id="fSubject" value="${editing?esc(editing.subject||''):''}" placeholder="e.g. Maths / English / Tamil">
  <label>Homework task</label><textarea id="fName" rows="2" placeholder="e.g. Page 24, questions 1–5">${editing?esc(editing.task||editing.name||''):''}</textarea>
@@ -508,7 +572,7 @@ function openAdd(kind,editId){
  <label>Blood group</label><select id="fBlood"><option value="">Select blood group</option>${['A+','A-','B+','B-','O+','O-','AB+','AB-','Unknown'].map(g=>`<option ${editing&&editing.bloodGroup===g?'selected':''}>${g}</option>`).join('')}</select>
  <label>Emergency contact</label><input id="fEmergency" value="${editing?esc(editing.emergency||''):''}" placeholder="Name and phone">
  <label>Note</label><textarea id="fNote" rows="2" placeholder="Anything useful">${editing?esc(editing.note||''):''}</textarea>`
- :kind==='medical'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):'Family')}
+ :kind==='medical'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):(prefill||'Family'))}
  <label>Title / reason</label><input id="fName" value="${editing?esc(medTitle(editing)):''}" placeholder="e.g. Fever — doctor visit">
  <label>Date</label><input id="fMedDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
  <label>Doctor / hospital</label><input id="fDoctor" value="${editing?esc(editing.doctor||''):''}" placeholder="e.g. Dr Ravikanth, Kanchipuram">
@@ -528,7 +592,7 @@ function openAdd(kind,editId){
  <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
  <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
  <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`
- :`<label>Child</label>${memberSelect('fChild',editing?(editing.child||''):'Harini')}
+ :`<label>Child</label>${memberSelect('fChild',editing?(editing.child||''):(prefill||'Harini'))}
  <label>Title</label><input id="fName" value="${editing?esc(schoolTitle(editing)):''}" placeholder="e.g. Term fees / Maths exam">
  <label>School name</label><input id="fSchool" value="${editing?esc(editing.school||''):''}" placeholder="School name">
  <label>Class</label><input id="fClass" value="${editing?esc(editing.className||''):''}" placeholder="e.g. 2nd standard">
@@ -807,7 +871,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings)delete data.settings.lock; // PIN never leaves this phone
- return{app:'Family One',version:14,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:15,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ');
@@ -825,7 +889,7 @@ function mergeBackup(raw){
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock; // never let a restore change this phone's PIN
   if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=14;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=15;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0);
