@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=41; // v41: EMI tab also shows synced loan EMI bills (not only Money EMI records), deduped
+const APP_VERSION=42; // v42: Money balance card Design C (month selector, spent bar, tappable top expense)
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -69,7 +69,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:41,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]}},money:[],people:[],
+const emptyDb=()=>({version:42,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]}},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -97,7 +97,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=41;
+db.version=42;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -1051,12 +1051,17 @@ function openPrintDoc(d){const sheet=document.getElementById('sheet'),id=docDriv
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('printClose').onclick=close;
  document.getElementById('printNow').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)}}
-let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',moneyPersonFilter='All',docOwnerFilter='All',medFilter='All',schoolFilter='All',remFilter='All',selectedSectionId=null,customOwnerFilter='All';
+let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',moneyPersonFilter='All',moneyMonth=null,docOwnerFilter='All',medFilter='All',schoolFilter='All',remFilter='All',selectedSectionId=null,customOwnerFilter='All';
 const customSub=x=>[x.driveMissing?'⚠️ Not seen in Drive — app record kept':'',x.owner?'👤 '+x.owner:'',x.date?fmtDate(x.date):'',
  expiryInfo(x)?.label||'',+x.amount?fmt(x.amount):'',x.note||''].filter(Boolean).join(' · ');
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
+// v42 Design C: selected month for Money card (default current month, local/IST on phone)
+const selMonth=()=>/^(\d{4})-(\d{2})$/.test(moneyMonth||'')?moneyMonth:localToday().slice(0,7);
+const shiftMonth=(ym,n)=>{const[y,m]=ym.split('-').map(Number);const d=new Date(y,m-1+n,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+const monthLabel=ym=>new Date(ym+'-15T00:00:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'});
+const monthTotalsFor=ym=>totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym));
 const actBtns=(kind,id)=>`<span class="rowactions"><button type="button" class="smallbtn acticon" data-edit-kind="${kind}" data-edit-id="${esc(id)}" aria-label="Edit" title="Edit">✏️</button>${canDelete()?`<button type="button" class="smallbtn acticon danger" data-del-kind="${kind}" data-del-id="${esc(id)}" aria-label="Delete" title="Delete">🗑️</button>`:''}</span>`;
 let toastTimer=null;function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2600)}
 function rows(list,fn,empty){return list.length?list.map(fn).join(''):`<div class="row empty">${empty||'Nothing yet — tap Add above'}</div>`}
@@ -1097,8 +1102,8 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v41 · Data saved on this phone + your Google Drive backup</p>`}
- if(screen==='money'){const mt=monthTotals();
+  </div><p class="footer">Family One v42 · Data saved on this phone + your Google Drive backup</p>`}
+ if(screen==='money'){const ym=selMonth(),mt=monthTotalsFor(ym);
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
    for(const c of [...INCOME_CATS,...EXPENSE_CATS,...customMoneyCats('income'),...customMoneyCats('expense'),...db.money.map(m=>m.category),...db.bills.map(b=>b.category)])
@@ -1107,14 +1112,32 @@ function render(){
   const moneyOpts=filterOpts([...db.money.map(moneyPerson),...db.bills.map(b=>b.owner||b.member||'Family')]);
   const loanBills=db.bills.filter(isLoanBill).filter(b=>(moneyCatFilter==='All'||b.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(b.owner||b.member||'Family')===moneyPersonFilter)).sort((a,b)=>billDueIn(a)-billDueIn(b));
   const loanBillIds=new Set(loanBills.map(b=>b.id)),loanBillExt=new Set(loanBills.map(b=>b.externalId).filter(Boolean)),loanBillKeys=new Set(loanBills.map(b=>emiKey(b.name,b.amount)));
-  const list=[...db.money].reverse().filter(m=>(moneyFilter==='all'||(moneyFilter==='emi'?(m.emi&&!loanBillIds.has(m.billId)&&!(m.externalId&&loanBillExt.has(m.externalId))&&!loanBillKeys.has(emiKey(m.name,m.amount))):m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(moneyPerson(m))===moneyPersonFilter));
+  const list=[...db.money].reverse().filter(m=>String(m.date||'').slice(0,7)===ym&&(moneyFilter==='all'||(moneyFilter==='emi'?(m.emi&&!loanBillIds.has(m.billId)&&!(m.externalId&&loanBillExt.has(m.externalId))&&!loanBillKeys.has(emiKey(m.name,m.amount))):m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(moneyPerson(m))===moneyPersonFilter));
   const billRowHtml=b=>`<div class="row billrow docrow" data-search="${esc(searchText(b.name,b.category,b.owner,b.member,b.note,b.amount,'EMI loan'))}"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${billAmtText(b)} · ${billDueText(b)}${billPaid(b)?' · paid':' · not paid'} · remind ${billRemindDays(b)} day(s) before${b.note?' · '+esc(b.note):''}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`;
-  const catTotals={};db.money.filter(m=>m.type==='expense'&&String(m.date||'').slice(0,7)===localToday().slice(0,7))
+  const catTotals={};db.money.filter(m=>m.type==='expense'&&String(m.date||'').slice(0,7)===ym)
    .forEach(m=>{const c=m.category||'Other expense';catTotals[c]=(catTotals[c]||0)+ +m.amount});
   const topCats=Object.entries(catTotals).sort((a,b)=>b[1]-a[1]).slice(0,3);
-  h=`<div class="hero"><small>Balance (all entries)</small><b class="${balCls(t.b)}">${signedFmt(t.b)}</b><span class="pos">Income +${fmt(t.i)}</span> · <span class="neg">Expense −${fmt(t.e)}</span>
-  <span class="herosub">This month: <span class="pos">income +${fmt(mt.i)}</span> · <span class="neg">expense −${fmt(mt.e)}</span> · <span class="${balCls(mt.b)}">balance ${signedFmt(mt.b)}</span></span>
-  ${topCats.length?`<span class="herosub neg">Top expense: ${topCats.map(x=>esc(x[0])+' −'+fmt(x[1])).join(' · ')}</span>`:''}</div>
+  const spentPct=mt.i>0?Math.round(mt.e/mt.i*100):(mt.e>0?100:0);
+  const spentLabel=mt.i>0?spentPct+'% spent':(mt.e>0?'No income this month':'No income or expense yet');
+  const billDueInMonth=b=>{const rep=billRepeat(b);
+   if(rep==='monthly')return !(b.paidMonths||[]).includes(ym);
+   const base=billBaseDate(b);if(!base)return false;
+   if(rep==='once')return isoOf(base).slice(0,7)===ym&&!billPaid(b);
+   return base.getMonth()+1===+ym.slice(5,7)&&!(b.paidOccurrences||[]).includes(ym+'-'+String(base.getDate()).padStart(2,'0'))&&!(b.paidYears||[]).includes(+ym.slice(0,4))};
+  const upBills=ym>=localToday().slice(0,7)?db.bills.filter(billDueInMonth):[];
+  const upTotal=upBills.reduce((a,b)=>a+(+b.amount||0),0);
+  const upVaries=upBills.filter(b=>!(+b.amount>0)).map(b=>String(b.name||'Bill').replace(/ Bill$/,''));
+  const upText=upBills.length?(fmt(upTotal)+(upVaries.length?' + '+upVaries.join(', '):'')):'Nothing due';
+  const topMax=topCats.length?topCats[0][1]:1;
+  h=`<div class="hero moneycard">
+  <div class="monthsel"><button type="button" data-money-month="-1" aria-label="Previous month">‹</button><b>${monthLabel(ym)}</b><button type="button" data-money-month="1" aria-label="Next month">›</button></div>
+  <small class="monthbal">MONTH BALANCE</small><b class="bigbal ${balCls(mt.b)}">${signedFmt(mt.b)}</b>
+  <div class="incexp"><span class="pos">Income +${fmt(mt.i)}</span><span class="neg">Expense −${fmt(mt.e)}</span></div>
+  <div class="spentbar" role="img" aria-label="${esc(spentLabel)}"><i style="width:${Math.min(100,spentPct)}%"></i></div>
+  <div class="spentrow"><span>${spentLabel}</span><span>All entries ${signedFmt(t.b)}</span></div>
+  ${topCats.length?`<div class="tophead">TOP EXPENSE · TAP TO VIEW</div>${topCats.map((x,i)=>`<button type="button" class="toprow" data-top-cat="${esc(x[0])}"><span class="toprank">${i+1}</span><span class="topmain"><span class="topname">${esc(x[0])}</span><span class="topbar"><i style="width:${Math.max(4,Math.round(x[1]/topMax*100))}%"></i></span></span><em class="neg">−${fmt(x[1])} ›</em></button>`).join('')}`:'<div class="tophead">TOP EXPENSE</div><p class="hint">No expense in '+monthLabel(ym)+' yet.</p>'}
+  <button type="button" class="upbills" id="upBillsBtn"><span>Upcoming bills due</span><em>${esc(upText)} ›</em></button>
+  </div>
  <button class="primary" data-add="money">+ Add income / expense</button>
  <button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
  <h3>Bills &amp; EMI due dates</h3>
@@ -1123,9 +1146,9 @@ function render(){
  ${filterChips(moneyOpts,moneyPersonFilter,'data-money-person')}
  ${db.money.length||db.bills.length?`<input id="moneySearch" type="search" placeholder="🔍 Search money / bills — name, category, person…" aria-label="Search money and bills" value="${esc(searchQ.money||'')}">`:''}
  ${usedCats.length?`<label>Category filter</label><select id="moneyCatFilter"><option>All</option>${usedCats.map(c=>`<option ${moneyCatFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`:''}
- <h3>${moneyFilter==='emi'?'EMI list':'Entries'}</h3>
+ <h3>${moneyFilter==='emi'?'EMI list':'Entries · '+monthLabel(ym)}</h3>
  <div id="moneyList">${moneyFilter==='emi'?loanBills.map(billRowHtml).join(''):''}${(moneyFilter==='emi'&&loanBills.length&&!list.length)?'':rows(list,m=>`<div class="row docrow" data-search="${esc(searchText(m.name,m.category,moneyPerson(m),m.note,m.date,m.amount,m.type))}"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span></button><span class="rowend"><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
-   (moneyFilter==='emi'&&loanBills.length)?'':moneyPersonFilter!=='All'?'No entries for this person yet':moneyFilter==='emi'?'No loan EMI yet — tap Add bill / EMI above to add one':'No entries here yet — tap Add above')}<div class="row empty" id="moneyNoMatch" hidden>No money entry matches your search.</div></div>`}
+   (moneyFilter==='emi'&&loanBills.length)?'':moneyPersonFilter!=='All'?'No entries for this person yet':moneyFilter==='emi'?'No loan EMI yet — tap Add bill / EMI above to add one':'No entries in '+monthLabel(ym)+' — tap Add above or change month')}<div class="row empty" id="moneyNoMatch" hidden>No money entry matches your search.</div></div>`}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>
  <p class="hint">Tap a name to see everything related to that person — documents, medical, school, homework and reminders.</p>`+
   rows(db.people,p=>{const rel=relatedFor(p),showSchool=isChildPerson(p);
@@ -1369,6 +1392,9 @@ function render(){
   db.trash=db.trash.filter(x=>x.id!==b.dataset.trashDel);save();render();toast('Deleted forever')}});
  const mcf=document.getElementById('moneyCatFilter');if(mcf)mcf.onchange=()=>{moneyCatFilter=mcf.value;render()};
  document.querySelectorAll('[data-mfilter]').forEach(b=>b.onclick=()=>{moneyFilter=b.dataset.mfilter;render()});
+ document.querySelectorAll('[data-money-month]').forEach(b=>b.onclick=()=>{moneyMonth=shiftMonth(selMonth(),+b.dataset.moneyMonth);render()});
+ document.querySelectorAll('[data-top-cat]').forEach(b=>b.onclick=()=>{moneyFilter='expense';moneyCatFilter=b.dataset.topCat;render();setTimeout(()=>document.getElementById('moneyList')?.scrollIntoView({behavior:'smooth',block:'start'}),60)});
+ const ub=document.getElementById('upBillsBtn');if(ub)ub.onclick=()=>document.getElementById('billList')?.scrollIntoView({behavior:'smooth',block:'start'});
  document.querySelectorAll('[data-money-person]').forEach(b=>b.onclick=()=>{moneyPersonFilter=b.dataset.moneyPerson;render()});
  const mos=document.getElementById('moneySearch');
  const applyMoneySearch=()=>{applyRowFilter('#moneyList','owner','All',searchQ.money||'','moneyNoMatch');
@@ -2510,7 +2536,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=40;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=42;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();

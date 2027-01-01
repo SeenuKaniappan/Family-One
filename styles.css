@@ -217,3 +217,25 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .customcatbox{background:#0d3b34;border:1px solid rgba(242,193,78,.55);border-radius:14px;padding:10px;margin:8px 0}
 .customcatbtns{display:flex;gap:8px;margin-top:8px}.customcatbtns button{flex:1;min-height:44px}
 .customcatbox .hint{margin:6px 2px 0;color:#f2c14e}
+
+/* v42 Money balance card Design C */
+.moneycard{padding:16px}
+.monthsel{display:flex;align-items:center;justify-content:space-between;background:#06231f;border:1px solid #1d5a50;border-radius:14px;padding:6px 8px;margin-bottom:12px}
+.monthsel b{font-size:19px;color:#eafff8;margin:0}
+.monthsel button{width:44px;height:44px;border:0;background:none;color:#f2c14e;font-size:30px;line-height:1;cursor:pointer}
+.monthbal{display:block;text-align:center;letter-spacing:.08em;color:#9fd8c9;font-weight:700}
+.hero b.bigbal{text-align:center;font-size:44px;margin:2px 0 8px}
+.incexp{display:flex;justify-content:space-between;gap:8px;font-weight:800;font-size:15px;flex-wrap:wrap}
+.spentbar{height:12px;background:#14532d;border-radius:999px;overflow:hidden;margin:10px 0 6px}
+.spentbar i{display:block;height:100%;background:#ff8a7a;border-radius:999px}
+.spentrow{display:flex;justify-content:space-between;gap:8px;color:#9fd8c9;font-size:13.5px;flex-wrap:wrap}
+.tophead{color:#f2c14e;font-weight:900;font-size:13px;letter-spacing:.05em;margin:16px 0 8px}
+.toprow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:#06231f;border:1px solid #1d5a50;border-radius:14px;padding:12px 14px;margin-bottom:8px;color:#eafff8;font:inherit;cursor:pointer;min-height:56px}
+.toprank{color:#f2c14e;font-weight:900;font-size:18px}
+.topmain{flex:1;min-width:0}
+.topname{display:block;font-size:16.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar{display:block;height:6px;background:#123f39;border-radius:999px;margin-top:6px;overflow:hidden}
+.topbar i{display:block;height:100%;background:#ff8a7a;border-radius:999px}
+.toprow em{font-style:normal;font-weight:800;white-space:nowrap}
+.upbills{display:flex;justify-content:space-between;gap:8px;width:100%;background:#14524a;border:0;border-radius:12px;padding:13px 14px;color:#eafff8;font:inherit;font-size:15px;cursor:pointer;margin-top:4px;min-height:48px}
+.upbills em{font-style:normal;color:#f2c14e;font-weight:900;white-space:nowrap}
