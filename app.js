@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=38; // v38: custom Money categories (saved per income/expense, in filter)
+const APP_VERSION=39; // v39: bill/EMI/insurance reminders in Family One (inbox kind:'bill', 3-days-before + due-day slider, yearly/one-time)
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -50,7 +50,7 @@ function ensureCustomMoneyCat(type,name){const clean=String(name||'').trim();if(
  if(!db.settings.customMoneyCats||typeof db.settings.customMoneyCats!=='object')db.settings.customMoneyCats={income:[],expense:[]};
  if(!Array.isArray(db.settings.customMoneyCats[type]))db.settings.customMoneyCats[type]=[];
  db.settings.customMoneyCats[type].push(clean);return clean}
-const BILL_CATS=['Home loan','Car loan','Personal loan','EB / Electricity','Mobile / Internet','Insurance','School fees','Rent','Maintenance','Other'];
+const BILL_CATS=['Home loan','Car loan','Personal loan','Loan EMI','EB / Electricity','Mobile / Internet','Broadband / DTH','Insurance','Vehicle Insurance','Life Insurance','Health Insurance','School fees','Rent','Maintenance','Other'];
 // v12: ready-to-use — edit/delete everywhere, doc search, money filters,
 // first-use checklist, install guidance, backup status, quick-add menu.
 // v11: Documents Print / Share / Download actions.
@@ -69,7 +69,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:38,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]}},money:[],people:[],
+const emptyDb=()=>({version:39,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]}},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -97,7 +97,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=38;
+db.version=39;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -187,7 +187,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v38';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v39';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -773,9 +773,9 @@ function homeSlides(){
   push('medical',m.id,'🏥','MEDICAL NEXT VISIT',medTitle(m),
    [medMember(m),v.label.replace(/^🏥\s*/,''),slideDayLabel(m.nextVisit)].filter(Boolean).join(' · '),
    new Date(m.nextVisit+'T09:00:00'),'medical')});
- db.bills.filter(b=>!billPaid(b)&&billDueIn(b)<=7).forEach(b=>{const due=billNextDue(b);
+ db.bills.filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=billRemindDays(b)).forEach(b=>{const due=billNextDue(b),din=billDueIn(b);
   push('bills',b.id,'🧾','BILL DUE',b.name,
-   [fmt(b.amount),'due '+due.toLocaleDateString('en-IN',{day:'numeric',month:'short'}),billDueIn(b)===0?'today':billDueIn(b)===1?'tomorrow':'in '+billDueIn(b)+' days'].join(' · '),
+   [billAmtText(b),'due '+due.toLocaleDateString('en-IN',{day:'numeric',month:'short'}),din===0?'today':din===1?'tomorrow':din>1?'in '+din+' days':'overdue '+Math.abs(din)+' day'+(Math.abs(din)>1?'s':'')].join(' · '),
    due,'money','bills')});
  upcomingReminders().forEach(({r,at})=>
   push('reminders',r.id,'🔔','REMINDER',r.name||'Reminder',reminderSlideSub(r,at),at,'reminders'));
@@ -896,13 +896,41 @@ function bindReminderSlides(){
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)stopReminderSlides();else startReminderSlides()});
 if(window.FamilyOneSync)Object.assign(window.FamilyOneSync,{upcomingReminders,homeSlides,reminderSlideSub,showReminderSlide,getReminderSlideIdx:()=>remSlideIdx});
-const billNextDue=b=>{const now=new Date(),day=Math.min(31,Math.max(1,+b.dueDay||1));
- const mk=(y,m)=>new Date(y,m,Math.min(day,new Date(y,m+1,0).getDate()));
- let d=mk(now.getFullYear(),now.getMonth());const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
- if(d<today)d=mk(now.getFullYear(),now.getMonth()+1);return d};
+// v39: bills repeat monthly (dueDay), yearly or once (dueDate). Unpaid past-due
+// occurrence stays visible as overdue; marking paid advances to next month/year.
+const billRepeat=b=>['monthly','yearly','once'].includes(b&&b.repeat)?b.repeat:(b&&b.dueDate?'once':'monthly');
+const billRemindDays=b=>{const n=+(b&&(b.remindDaysBefore??b.remindDays));return Number.isFinite(n)&&n>=0?Math.min(60,Math.round(n)):3};
+const billAmtText=b=>+b.amount>0?fmt(b.amount):'Amount varies';
+const isoOf=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const clampedDate=(y,m,day)=>new Date(y,m,Math.min(day,new Date(y,m+1,0).getDate()));
+const billBaseDate=b=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(b.dueDate||''));
+ if(!m)return null;const d=new Date(+m[1],+m[2]-1,+m[3]);
+ return d.getFullYear()===+m[1]&&d.getMonth()===+m[2]-1&&d.getDate()===+m[3]?d:null};
+function billNextDue(b){const now=new Date(),rep=billRepeat(b);
+ if(rep==='monthly'){const day=Math.min(31,Math.max(1,+b.dueDay||1));
+  let d=clampedDate(now.getFullYear(),now.getMonth(),day);
+  if((b.paidMonths||[]).includes(isoOf(d).slice(0,7)))d=clampedDate(now.getFullYear(),now.getMonth()+1,day);
+  return d}
+ const base=billBaseDate(b);
+ if(!base)return clampedDate(now.getFullYear(),now.getMonth(),Math.min(31,Math.max(1,+b.dueDay||1)));
+ if(rep==='once')return base;
+ const paid=new Set(b.paidOccurrences||[]),paidY=new Set(b.paidYears||[]);
+ for(let y=base.getFullYear();y<=now.getFullYear()+2;y++){
+  const d=clampedDate(y,base.getMonth(),base.getDate());
+  if(d<base)continue;
+  if(!paid.has(isoOf(d))&&!paidY.has(y))return d}
+ return clampedDate(now.getFullYear()+1,base.getMonth(),base.getDate())}
 const billDueIn=b=>Math.round((billNextDue(b)-new Date(new Date().toDateString()))/864e5);
-const billPaid=(b,ym=localToday().slice(0,7))=>(b.paidMonths||[]).includes(ym);
-const billsDue7=()=>db.bills.filter(b=>!billPaid(b)&&billDueIn(b)<=7);
+function billPaid(b){const rep=billRepeat(b);
+ if(rep==='once')return !!(b.paidOnce||b.done);
+ if(rep==='yearly'){const base=billBaseDate(b);if(!base)return false;
+  const d=clampedDate(new Date().getFullYear(),base.getMonth(),base.getDate());
+  return (b.paidOccurrences||[]).includes(isoOf(d))||(b.paidYears||[]).includes(d.getFullYear())}
+ return (b.paidMonths||[]).includes(localToday().slice(0,7))}
+const billDueText=b=>{const rep=billRepeat(b),due=billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+ return rep==='monthly'?'due day '+Math.min(31,Math.max(1,+b.dueDay||1))+' · next '+due
+  :rep==='yearly'?'every year · next '+due:'due '+due};
+const billsDue7=()=>db.bills.filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=7);
 const normName=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const NAME_GROUPS=[['pranava vel','pranavavel','pranava','pranav vel','pranav'],
  ['amma','mariammal','mariyammal','k mariyammal'],['appa','kanniappan','r kanniappan'],
@@ -1064,8 +1092,8 @@ function render(){
   ${(db.sections||[]).map(sec=>{const l=customList(sec.id);
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
-  <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v38 · Data saved on this phone + your Google Drive backup</p>`}
+  <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
+  </div><p class="footer">Family One v39 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
@@ -1083,7 +1111,7 @@ function render(){
  <button class="primary" data-add="money">+ Add income / expense</button>
  <button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
  <h3>Bills &amp; EMI due dates</h3>
- <div id="billList">${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),b=>`<div class="row billrow docrow" data-search="${esc(searchText(b.name,b.category,b.owner,b.member,b.note,b.amount))}"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay} · next ${billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})}${billPaid(b)?' · paid this month':' · not paid'}${b.remindDays?' · remind '+b.remindDays+' day(s) before':''}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No bills/EMI due dates yet — tap Add bill / EMI above')}</div>
+ <div id="billList">${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),b=>`<div class="row billrow docrow" data-search="${esc(searchText(b.name,b.category,b.owner,b.member,b.note,b.amount))}"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${billAmtText(b)} · ${billDueText(b)}${billPaid(b)?' · paid':' · not paid'} · remind ${billRemindDays(b)} day(s) before${b.note?' · '+esc(b.note):''}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No bills/EMI due dates yet — tap Add bill / EMI above')}</div>
  <div class="chips">${mf.map(x=>`<button type="button" class="chip ${moneyFilter===x[0]?'on':''}" data-mfilter="${x[0]}">${x[1]}</button>`).join('')}</div>
  ${filterChips(moneyOpts,moneyPersonFilter,'data-money-person')}
  ${db.money.length||db.bills.length?`<input id="moneySearch" type="search" placeholder="🔍 Search money / bills — name, category, person…" aria-label="Search money and bills" value="${esc(searchQ.money||'')}">`:''}
@@ -1146,7 +1174,7 @@ function render(){
    if(e!==null&&e<=7)alerts.push('📝 Exam '+fmtDate(m.examDate))});
   if(showSchool)rel.homework.filter(x=>!x.done&&(x.dueDate||x.date||'')<=localToday()).forEach(x=>alerts.push('📚 Homework pending: '+(x.subject?x.subject+' — ':'')+(x.task||x.name)));
   rel.reminders.filter(r=>!r.done&&r.date&&r.date<=localToday()).forEach(r=>alerts.push('🔔 Reminder: '+r.name+' · '+reminderText(r)));
-  rel.bills.filter(b=>!billPaid(b)&&billDueIn(b)<=7).forEach(b=>alerts.push('🧾 '+b.name+' '+fmt(b.amount)+' due '+billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})));
+  rel.bills.filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=billRemindDays(b)).forEach(b=>alerts.push('🧾 '+b.name+' '+billAmtText(b)+' due '+billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short'})));
   const sec=(id,icon,title,list,fn,empty)=>`<h3 id="sec-${id}">${icon} ${title} (${list.length})</h3>`+rows(list,fn,empty);
   const docRow=d=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="docs" data-edit-id="${esc(d.id)}"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><em>›</em></button><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button>${actBtns('docs',d.id)}</span></div>`;
   h=`<button type="button" class="ghost backbtn" data-go="family">‹ Back to Family</button>
@@ -1162,7 +1190,7 @@ function render(){
   +(showSchool?sec('school','🎒','School records',rel.school,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school records yet')
   +sec('homework','📚','Homework',[...rel.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),x=>`<div class="row ${x.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(x.id)}"><span>${x.done?'✅':'📚'} ${esc(x.task||x.name)}<small>${esc(hwSub(x))}</small></span><em>${x.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(x)?`<a class="smallbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',x.id)}</span></div>`,'No homework yet'):'')
   +sec('reminders','🔔','Reminders',[...rel.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet')
-  +sec('money','💰','Bills & money',rel.bills,b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${fmt(b.amount)} · due day ${b.dueDay}${billPaid(b)?' · paid this month':' · not paid'}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No linked bills')
+  +sec('money','💰','Bills & money',rel.bills,b=>`<div class="row billrow"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${billAmtText(b)} · ${billDueText(b)}${billPaid(b)?' · paid':' · not paid'}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`,'No linked bills')
   +rows(rel.money,m=>`<div class="row"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}</small></span><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em></button>${actBtns('money',m.id)}</div>`,'No linked money entries')
   +(rel.custom||[]).map(g=>sec('custom-'+g.sec.id,g.sec.icon||'📂',g.sec.name,g.records,
     x=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="custom:${esc(g.sec.id)}" data-edit-id="${esc(x.id)}"><span>${esc(g.sec.icon||'📂')} ${esc(x.name)}<small>${esc(customSub(x)||'Saved record')}</small></span><em>›</em></button><span class="docactions">${docLink(x)?`<a class="docbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('custom:'+g.sec.id,x.id)}</span></div>`,'')).join('')}
@@ -1220,7 +1248,7 @@ function render(){
  <p>With a Picker API key, Import opens Google's file picker so you can choose any file in your Drive. Without it, Import lists files this app created/uploaded (drive.file permission) and you can paste a Drive link for other files. To get a key: Google Cloud Console → enable Google Picker API → Credentials → Create API key.</p>
  <p>If Google shows an origin error, add this site origin to the OAuth client's Authorized JavaScript origins in Google Cloud Console.</p></details></div>
  <div class="settingsbox"><h3>🔁 Transactions Auto-Sync</h3>
- <p>New income/expense from <b>January 2027 onwards</b> can come into Money automatically from a private file in your own Google Drive (<b>Family-One-Transactions-Inbox.json</b>). It checks when you open Family One. Duplicates are skipped, existing records are never deleted or overwritten, and nothing is public.</p>
+ <p>New income/expense from <b>January 2027 onwards</b>, and loan / bill / insurance reminders, can come into Family One automatically from a private file in your own Google Drive (<b>Family-One-Transactions-Inbox.json</b>). It checks when you open Family One. Duplicates are skipped, existing records are never deleted or overwritten, and nothing is public.</p>
  <label class="toggle"><input type="checkbox" id="txnAutoSyncToggle" ${db.settings.txnAutoSyncEnabled?'checked':''}> Transactions Auto-Sync ${db.settings.txnAutoSyncEnabled?'ON':'OFF'}</label>
  <p class="hint" id="txnSyncSource">Source: ${driveState.inboxFileId?'Family-One-Transactions-Inbox.json in your Drive (file ID '+esc(driveState.inboxFileId)+')':'Not set up yet — tap Sync Now once; the app creates the private inbox file in your Drive.'}</p>
  <p class="hint" id="txnSyncLast">${txnSyncLastText()}</p>
@@ -1251,7 +1279,7 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v38</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v39</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
@@ -1260,7 +1288,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v38</p></div>`}
+ <p class="footer">Family One v39</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1352,7 +1380,7 @@ function render(){
    :'Delete "'+(item?item.name:'this')+'"?';
   if(confirm(label+' It will stay in Trash for 30 days.')){const l=listForKind(kind),ix=l.findIndex(x=>x.id===id);
    if(ix>=0)l.splice(ix,1);
-   if(kind==='money'&&item&&item.externalId){if(!Array.isArray(db.settings.txnSyncTombstones))db.settings.txnSyncTombstones=[];
+   if((kind==='money'||kind==='bills')&&item&&item.externalId){if(!Array.isArray(db.settings.txnSyncTombstones))db.settings.txnSyncTombstones=[];
     if(!db.settings.txnSyncTombstones.includes(item.externalId))db.settings.txnSyncTombstones.push(item.externalId)} // v37: auto-sync must not resurrect a deleted record
    const tr={id:uid(),kind,item,deletedAt:Date.now()};db.trash.unshift(tr);save();render();showUndo(tr)}});
  const qa=document.getElementById('quickAdd');if(qa)qa.onclick=openQuickAdd;
@@ -1414,14 +1442,23 @@ function showUndo(tr){const el=document.getElementById('toast');el.innerHTML='De
  el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,6000);
  document.getElementById('undoBtn').onclick=()=>{if(!guardDelete())return;listForKind(tr.kind).push(tr.item);db.trash=db.trash.filter(x=>x.id!==tr.id);
   save();el.hidden=true;render();toast('Restored ✓')}}
-function toggleBillPaid(id){const b=db.bills.find(x=>x.id===id);if(!b)return;const ym=localToday().slice(0,7);
- b.paidMonths=b.paidMonths||[];
- if(billPaid(b,ym)){b.paidMonths=b.paidMonths.filter(x=>x!==ym);
-  if(canDelete())db.money=db.money.filter(m=>!(m.billId===b.id&&m.billMonth===ym));toast(canDelete()?'Marked not paid':'Marked not paid — money entry kept, only master can delete it')}
- else{b.paidMonths.push(ym);
-  if(confirm('Paid ✓ Add '+fmt(b.amount)+' expense entry in Money for '+b.name+'? Tap Cancel if you already added it — this avoids double counting.'))
-   db.money.push({id:uid(),type:'expense',name:b.name,amount:+b.amount,date:localToday(),emi:/loan/i.test(b.category||''),dueDay:b.dueDay,billId:b.id,billMonth:ym});
-  toast('Paid this month ✓')}
+function toggleBillPaid(id){const b=db.bills.find(x=>x.id===id);if(!b)return;
+ const rep=billRepeat(b),occ=billNextDue(b),occIso=isoOf(occ),ym=localToday().slice(0,7);
+ b.paidMonths=b.paidMonths||[];b.paidOccurrences=b.paidOccurrences||[];
+ if(billPaid(b)){let removedYm=ym,removedIso=occIso;
+  if(rep==='monthly'){b.paidMonths=b.paidMonths.filter(x=>x!==ym)}
+  else if(rep==='yearly'){const y=new Date().getFullYear();removedIso=isoOf(clampedDate(y,occ.getMonth(),occ.getDate()));
+   b.paidOccurrences=b.paidOccurrences.filter(x=>+String(x).slice(0,4)!==y);
+   b.paidYears=(b.paidYears||[]).filter(x=>x!==y);removedYm=removedIso.slice(0,7)}
+  else{b.paidOnce=false;b.done=false;removedYm=occIso.slice(0,7)}
+  if(canDelete())db.money=db.money.filter(m=>!(m.billId===b.id&&(m.billOccurrence===removedIso||m.billMonth===removedYm)));
+  toast(canDelete()?'Marked not paid':'Marked not paid — money entry kept, only master can delete it')}
+ else{if(rep==='monthly'){if(!b.paidMonths.includes(occIso.slice(0,7)))b.paidMonths.push(occIso.slice(0,7))}
+  else if(rep==='yearly'){if(!b.paidOccurrences.includes(occIso))b.paidOccurrences.push(occIso)}
+  else b.paidOnce=true;
+  if(+b.amount>0&&confirm('Paid ✓ Add '+fmt(b.amount)+' expense entry in Money for '+b.name+'? Tap Cancel if you already added it — this avoids double counting.'))
+   db.money.push({id:uid(),type:'expense',name:b.name,amount:+b.amount,category:b.category||'Other Expense',date:localToday(),emi:/loan/i.test(b.category||''),dueDay:b.dueDay||occ.getDate(),billId:b.id,billMonth:occIso.slice(0,7),billOccurrence:occIso});
+  toast(rep==='monthly'?'Paid this month ✓':rep==='yearly'?'Paid — next reminder next year ✓':'Paid ✓')}
  save();render()}
 function downloadIcs(r){const date=r.date||localToday(),time=(r.time||'09:00').replace(':','')+'00';
  const dt=date.replaceAll('-','')+'T'+time;
@@ -1439,7 +1476,7 @@ let notifiedKey='';
 function checkNotifications(){if(!('Notification'in window)||Notification.permission!=='granted')return;
  const now=new Date(),key=localToday()+now.getHours();if(notifiedKey===key)return;notifiedKey=key;
  db.reminders.filter(r=>!r.done&&r.date===localToday()).forEach(r=>{try{new Notification('🔔 Family One: '+r.name,{body:reminderText(r)})}catch{}});
- billsDue7().filter(b=>billDueIn(b)<=(+b.remindDays||0)).forEach(b=>{try{new Notification('🧾 Bill due: '+b.name,{body:fmt(b.amount)+' due '+billNextDue(b).toLocaleDateString('en-IN')})}catch{}})}
+ db.bills.filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=billRemindDays(b)).forEach(b=>{try{new Notification('🧾 Bill due: '+b.name,{body:billAmtText(b)+' due '+billNextDue(b).toLocaleDateString('en-IN')})}catch{}})}
 // ---- App lock PIN (salted SHA-256 hash only, never plain PIN) ----
 async function pinHash(pin,salt){const txt=salt+':'+pin;
  if(crypto?.subtle){const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(txt));
@@ -1600,12 +1637,15 @@ function openAdd(kind,editId,prefill){
  <label>Remind before</label><select id="fRemindBefore">${[['same','At the time'],['1 hour','1 hour before'],['1 day','1 day before'],['7 days','7 days before']].map(x=>`<option value="${x[0]}" ${editing&&editing.remindBefore===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>
  <label>For whom?</label><select id="fAssignee">${OWNERS.map(o=>`<option ${((editing?.assignee)||prefill||'Family')===o?'selected':''}>${o}</option>`).join('')}</select>
  <label>Note / old text (optional)</label><input id="fNote" value="${editing?esc(editing.when||''):''}" placeholder="Optional">`
- :kind==='bills'?`<label>Bill / EMI name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="e.g. Home loan EMI">
- <label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric" value="${editing?esc(editing.amount):''}">
- <label>Due day every month (1–31)</label><input id="fDueDay" type="number" min="1" max="31" inputmode="numeric" value="${editing?esc(editing.dueDay||1):'1'}">
- <label>Category</label><select id="fBillCat">${BILL_CATS.map(c=>`<option ${editing&&editing.category===c?'selected':''}>${c}</option>`).join('')}</select>
- <label>Remind before due</label><select id="fBillRemind">${[0,1,3,7].map(d=>`<option value="${d}" ${editing&&+editing.remindDays===d?'selected':''}>${d===0?'On due day':d+' day(s) before'}</option>`).join('')}</select>
- <p class="hint">Marking paid will ask before adding an expense entry, so money is never counted twice.</p>`
+ :kind==='bills'?`<label>Bill / EMI / insurance name</label><input id="fName" value="${editing?esc(editing.name):''}" placeholder="e.g. Home loan EMI">
+ <label>Amount ₹ (leave 0 if amount changes every time)</label><input id="fAmt" type="number" inputmode="numeric" min="0" value="${editing?esc(editing.amount):''}">
+ <label>Repeat</label><select id="fBillRepeat">${[['monthly','Every month'],['yearly','Every year (insurance renewal)'],['once','One time only']].map(x=>`<option value="${x[0]}" ${(editing?billRepeat(editing):'monthly')===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>
+ <label>Due day every month (1–31, for monthly)</label><input id="fDueDay" type="number" min="1" max="31" inputmode="numeric" value="${editing?esc(editing.dueDay||1):'1'}">
+ <label>Due date (for yearly / one time)</label><input id="fBillDueDate" type="date" value="${editing?esc(editing.dueDate||''):''}">
+ <label>Category</label><select id="fBillCat">${[...BILL_CATS,...(editing&&editing.category&&!BILL_CATS.includes(editing.category)?[editing.category]:[])].map(c=>`<option ${editing&&editing.category===c?'selected':''}>${esc(c)}</option>`).join('')}</select>
+ <label>Remind before due</label><select id="fBillRemind">${[0,1,3,7,15,30].map(d=>`<option value="${d}" ${(editing?billRemindDays(editing):3)===d?'selected':''}>${d===0?'On due day':d+' day(s) before'}</option>`).join('')}</select>
+ <label>Note (optional)</label><input id="fBillNote" value="${editing?esc(editing.note||''):''}" placeholder="Optional">
+ <p class="hint">Reminder shows on Home ${'3'} days before and on the due date (change above if needed). Marking paid will ask before adding an expense entry, so money is never counted twice.</p>`
  :kind==='homework'?`<label>Child</label>${childSelect('fChild',editing?(editing.child||''):(prefill||'Harini'))}
  <label>Date</label><input id="fHwDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
  <label>Subject</label><input id="fSubject" value="${editing?esc(editing.subject||''):''}" placeholder="e.g. Maths / English / Tamil">
@@ -1919,10 +1959,14 @@ function openAdd(kind,editId,prefill){
     repeat:document.getElementById('fRepeat').value,remindBefore:document.getElementById('fRemindBefore').value,
     assignee:document.getElementById('fAssignee').value};
    if(editing)Object.assign(editing,vals);else db.reminders.push({id:uid(),...vals,done:false})}
-  else if(kind==='bills'){const amt=+document.getElementById('fAmt').value;if(!(amt>0))return toast('Enter amount more than 0');
-   const vals={name,amount:amt,dueDay:Math.min(31,Math.max(1,+document.getElementById('fDueDay').value||1)),
-    category:document.getElementById('fBillCat').value,remindDays:+document.getElementById('fBillRemind').value};
-   if(editing)Object.assign(editing,vals);else db.bills.push({id:uid(),...vals,paidMonths:[]})}
+  else if(kind==='bills'){const amt=+document.getElementById('fAmt').value||0;if(amt<0)return toast('Enter amount 0 or more');
+   const repeat=document.getElementById('fBillRepeat').value,dueDate=document.getElementById('fBillDueDate').value;
+   if(repeat!=='monthly'&&!/^\d{4}-\d{2}-\d{2}$/.test(dueDate))return toast('Choose the due date');
+   const vals={name,amount:amt,repeat,dueDate:repeat==='monthly'?'':dueDate,
+    dueDay:repeat==='monthly'?Math.min(31,Math.max(1,+document.getElementById('fDueDay').value||1)):+dueDate.slice(8),
+    category:document.getElementById('fBillCat').value,remindDays:+document.getElementById('fBillRemind').value,
+    note:document.getElementById('fBillNote').value.trim()};
+   if(editing)Object.assign(editing,vals);else db.bills.push({id:uid(),...vals,paidMonths:[],paidOccurrences:[]})}
   else if(kind==='homework'){const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
    if(linkRaw&&!link)return toast('Enter a valid link');
    const vals={name,task:name,child:memberValue('fChild'),date:document.getElementById('fHwDate').value||localToday(),
@@ -2076,7 +2120,7 @@ function masterSignature(kind,x){
   case'school':return n(x.child)+'|'+n(x.title||x.name)+'|'+n(x.school);
   case'homework':return n(x.child)+'|'+n(x.task||x.name)+'|'+(x.dueDate||x.date||'');
   case'money':return x.type+'|'+n(x.name)+'|'+x.amount+'|'+(x.date||'');
-  case'bills':return n(x.name)+'|'+x.amount+'|'+x.dueDay;
+  case'bills':return n(x.name)+'|'+(x.repeat||'monthly')+'|'+(x.dueDate||x.dueDay);
   case'reminders':return n(x.name)+'|'+(x.date||'')+'|'+(x.time||'');
   default:return n(x.name)}}
 function buildMasterImport(sheets){
@@ -2195,7 +2239,7 @@ function buildMasterImport(sheets){
   if(!name&&get(o,'Amount')==='')continue;
   if(!name||!(amount>0)||!(dueDay>=1&&dueDay<=31)){errors.push('Bills row '+o.__row+': Name, Amount > 0 and Due Day 1-31 are required');continue}
   records.bills.push({id:uid(),name,amount,dueDay:Math.round(dueDay),category:xlStr(get(o,'Category'))||'Other',
-   remindDays:Math.max(0,+get(o,'Remind Days Before')||0),
+   remindDays:(()=>{const v=get(o,'Remind Days Before');return v===''||v==null?3:Math.max(0,+v||0)})(),
    paidMonths:xlYes(get(o,'Paid This Month'))?[localToday().slice(0,7)]:[],note:xlStr(get(o,'Note'))})}
  for(const o of rowsFor('reminders')){
   if(isExample(o))continue;
@@ -2424,7 +2468,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:38,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:39,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2459,7 +2503,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=38;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=39;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
@@ -3108,7 +3152,7 @@ function openImportDrive(){
   save();close();screen='docs';render();toast('Imported from Drive link ✓')};
 }
 
-// ---- v37: Transactions Auto-Sync (private Drive inbox, Jan 2027+ Money only) ----
+// ---- v37/v39: Auto-Sync (private Drive inbox; Jan 2027+ Money + bill reminders) ----
 // App creates Family-One-Transactions-Inbox.json first so drive.file can read it.
 // Muse appends records to that file ID; app merges new ones only. Never deletes.
 const TXN_INBOX_FILE='Family-One-Transactions-Inbox.json';
@@ -3149,23 +3193,46 @@ function refreshTxnSyncUI(){
 const txnNorm=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const txnMoneyKey=x=>x.type+'|'+txnNorm(x.name)+'|'+(+x.amount)+'|'+(x.date||'');
 function mergeInboxRecords(records){
- const out={added:0,duplicates:0,ignored:0,invalid:0};
+ const out={added:0,addedMoney:0,addedBills:0,duplicates:0,ignored:0,invalid:0};
  if(!Array.isArray(records))return out;
  const seenIds=new Set(db.money.map(x=>x&&x.externalId).filter(Boolean));
+ const seenBillIds=new Set(db.bills.map(x=>x&&x.externalId).filter(Boolean));
  const tomb=new Set(db.settings.txnSyncTombstones||[]);
  const seenKeys=new Set(db.money.map(txnMoneyKey));
+ const billKey=x=>txnNorm(x.name)+'|'+billRepeat(x)+'|'+(billRepeat(x)==='monthly'?Math.min(31,Math.max(1,+x.dueDay||1)):(x.dueDate||''));
+ const seenBillKeys=new Set(db.bills.map(billKey));
  for(const r of records){
   if(!r||typeof r!=='object'){out.invalid++;continue}
-  const externalId=String(r.externalId||'').trim(),type=String(r.type||'').toLowerCase(),
-   name=String(r.name||'').trim(),amount=+r.amount,date=String(r.date||'').trim();
+  const externalId=String(r.externalId||'').trim(),name=String(r.name||'').trim(),
+   kind=String(r.kind||r.type||'').toLowerCase();
+  // v39: loan / bill / insurance reminder records. Merge-only, never overwrite.
+  if(kind==='bill'||kind==='reminder-bill'){
+   const repeat=['monthly','yearly','once'].includes(String(r.repeat||'').toLowerCase())
+     ?String(r.repeat).toLowerCase():(r.dueDate?'once':'monthly');
+   const dueDay=Math.round(+r.dueDay),dueDate=String(r.dueDate||'').trim();
+   const amount=r.amount===null||r.amount===undefined||r.amount===''?0:+r.amount;
+   const remindRaw=r.remindDaysBefore??r.remindDays;
+   const remindDays=remindRaw===undefined||remindRaw===null?3:Math.round(+remindRaw);
+   const dueOk=repeat==='monthly'?(dueDay>=1&&dueDay<=31):!!billBaseDate({dueDate});
+   if(!externalId||!name||!dueOk||!(amount>=0)||!(remindDays>=0&&remindDays<=60)){out.invalid++;continue}
+   const rec={id:uid(),externalId,name,amount,repeat,
+    dueDay:repeat==='monthly'?dueDay:+dueDate.slice(8),dueDate:repeat==='monthly'?'':dueDate,
+    category:String(r.category||'Other').trim()||'Other',remindDays,
+    owner:String(r.owner||'Family').trim()||'Family',note:String(r.note||'').trim(),
+    source:String(r.source||'Transactions Auto-Sync').trim(),
+    paidMonths:[],paidOccurrences:[],autoSyncedAt:Date.now()};
+   if(seenBillIds.has(externalId)||seenIds.has(externalId)||tomb.has(externalId)||seenBillKeys.has(billKey(rec))){out.duplicates++;continue}
+   db.bills.push(rec);seenBillIds.add(externalId);seenBillKeys.add(billKey(rec));
+   out.added++;out.addedBills++;continue}
+  const type=kind,amount=+r.amount,date=String(r.date||'').trim();
   if(!externalId||(type!=='income'&&type!=='expense')||!name||!(amount>0)||!/^\d{4}-\d{2}-\d{2}$/.test(date)){out.invalid++;continue}
   if(date<'2027-01-01'){out.ignored++;continue} // Jan 2027 onwards only
   const rec={id:uid(),externalId,type,name,category:String(r.category||'Other').trim()||'Other',
    amount,date,owner:String(r.owner||'Family').trim()||'Family',
    note:String(r.note||'').trim(),source:String(r.source||'Transactions Auto-Sync').trim(),
    emi:false,dueDay:+date.slice(8)||1,autoSyncedAt:Date.now()};
-  if(seenIds.has(externalId)||tomb.has(externalId)||seenKeys.has(txnMoneyKey(rec))){out.duplicates++;continue}
-  db.money.push(rec);seenIds.add(externalId);seenKeys.add(txnMoneyKey(rec));out.added++}
+  if(seenIds.has(externalId)||seenBillIds.has(externalId)||tomb.has(externalId)||seenKeys.has(txnMoneyKey(rec))){out.duplicates++;continue}
+  db.money.push(rec);seenIds.add(externalId);seenKeys.add(txnMoneyKey(rec));out.added++;out.addedMoney++}
  return out}
 async function findTxnInboxFile(){
  const q=encodeURIComponent("name='"+TXN_INBOX_FILE+"' and trashed=false");
@@ -3219,11 +3286,11 @@ async function syncTransactions(opts={}){
    driveState.lastInboxResult='Inbox file format not recognised — nothing changed';saveDriveState();refreshTxnSyncUI();return false}
   const res=mergeInboxRecords(records);
   driveState.lastInboxSyncAt=Date.now();
-  driveState.lastInboxResult=res.added?('Synced '+res.added+' new transaction'+(res.added>1?'s':'')):'Already up to date';
+  driveState.lastInboxResult=res.added?('Synced '+res.added+' new record'+(res.added>1?'s':'')+(res.addedBills?' ('+res.addedBills+' bill reminder'+(res.addedBills>1?'s':'')+')':'')):'Already up to date';
   if(res.duplicates)driveState.lastInboxResult+=' · '+res.duplicates+' duplicate'+(res.duplicates>1?'s':'')+' skipped';
   saveDriveState();
   if(res.added){saveLocal();scheduleDriveAuto();if(screen==='home'||screen==='money')render();
-   toast('✓ Synced '+res.added+' new transaction'+(res.added>1?'s':''))}
+   toast('✓ Synced '+res.added+' new record'+(res.added>1?'s':''))}
   else if(manual)toast('✓ Already up to date');
   txnSyncState='idle';refreshTxnSyncUI();
   if(screen==='settings')render();
