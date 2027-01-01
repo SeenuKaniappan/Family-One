@@ -212,3 +212,8 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .txnstrip{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;background:linear-gradient(135deg,#0d3b34,#082723);border:1px solid rgba(212,175,55,.65);border-radius:14px;padding:10px 14px;margin:0 0 12px;color:#eafff8;font:inherit;cursor:pointer;min-height:48px}
 .txnstrip span{font-weight:700;font-size:14px}.txnstrip small{color:#bfe8db;font-size:12px}
 .txnstrip:active{transform:scale(.99)}
+
+/* v38 custom Money category */
+.customcatbox{background:#0d3b34;border:1px solid rgba(242,193,78,.55);border-radius:14px;padding:10px;margin:8px 0}
+.customcatbtns{display:flex;gap:8px;margin-top:8px}.customcatbtns button{flex:1;min-height:44px}
+.customcatbox .hint{margin:6px 2px 0;color:#f2c14e}

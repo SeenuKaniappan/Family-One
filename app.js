@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=37; // v37: Home version badge (Latest only after version.json confirms)
+const APP_VERSION=38; // v38: custom Money categories (saved per income/expense, in filter)
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -39,9 +39,17 @@ const MEMBERS=['Seenu','Yasodha','Harini','Pranava Vel','Amma','Appa','Family','
 // v15: tappable family member detail — everything related to that person in one place.
 // v14: full Medical form (member/date/doctor/medicine/next visit/allergy/attachment);
 // Family (relation/DOB/phone/blood/emergency) and School (child/class/fees/exam) expanded too.
-const INCOME_CATS=['Salary','Rent income','Car shed income','Business','Interest','Refund','Other income'];
-const EXPENSE_CATS=['Food / Groceries','EB / Electricity','Mobile / Internet','Home loan EMI','Car loan EMI','Personal loan EMI','Maintenance','Insurance','Medical','School','Travel / Petrol / EV charging','Shopping','Rent','Other expense'];
-const moneyCats=t=>t==='income'?INCOME_CATS:EXPENSE_CATS;
+const INCOME_CATS=['Salary','Bonus','Rent income','Car Shed Rent','Car shed income','Interest','Dividend','Refund','Cashback','Gift Received','Business Income','Business','Freelance','Other Income'];
+const EXPENSE_CATS=['Food & Dining','Groceries','Fruits','Vegetables','Snacks','Food / Groceries','Transport','Fuel/Charging','Vehicle Service','Parking/Toll','Travel / Petrol / EV charging','Shopping','Clothing','Household','Rent','Maintenance','Electricity','EB / Electricity','Water','Gas','Internet','Mobile Recharge','Mobile / Internet','DTH/OTT Subscriptions','Medical','Pharmacy','Health Insurance','Life Insurance','Vehicle Insurance','Insurance','School Fees','School','Education','Books/Stationery','Children','Baby Care','Personal Care','Salon','Entertainment','Travel','Hotel','Gifts','Donation/Temple','Loan EMI','Home loan EMI','Car loan EMI','Personal loan EMI','Credit Card','Bank Charges','Tax','Repairs','Home Improvement','Furniture/Appliances','Pets','Office/Work','Business','Other Expense'];
+const customMoneyCats=t=>{try{const l=db.settings.customMoneyCats&&db.settings.customMoneyCats[t];return Array.isArray(l)?l:[]}catch{return[]}};
+const moneyCats=t=>{const def=t==='income'?INCOME_CATS:EXPENSE_CATS;
+ return [...def,...customMoneyCats(t).filter(c=>c&&!def.some(d=>d.toLowerCase()===String(c).trim().toLowerCase()))]};
+function ensureCustomMoneyCat(type,name){const clean=String(name||'').trim();if(!clean)return '';
+ const def=type==='income'?INCOME_CATS:EXPENSE_CATS;
+ const existing=moneyCats(type).find(c=>c.toLowerCase()===clean.toLowerCase());if(existing)return existing;
+ if(!db.settings.customMoneyCats||typeof db.settings.customMoneyCats!=='object')db.settings.customMoneyCats={income:[],expense:[]};
+ if(!Array.isArray(db.settings.customMoneyCats[type]))db.settings.customMoneyCats[type]=[];
+ db.settings.customMoneyCats[type].push(clean);return clean}
 const BILL_CATS=['Home loan','Car loan','Personal loan','EB / Electricity','Mobile / Internet','Insurance','School fees','Rent','Maintenance','Other'];
 // v12: ready-to-use — edit/delete everywhere, doc search, money filters,
 // first-use checklist, install guidance, backup status, quick-add menu.
@@ -61,7 +69,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:37,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:38,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]}},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -77,6 +85,11 @@ if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
 if(typeof db.settings.txnAutoSyncEnabled!=='boolean')db.settings.txnAutoSyncEnabled=false; // v37: ON only after Seenu enables once
 if(!Array.isArray(db.settings.txnSyncTombstones))db.settings.txnSyncTombstones=[];
+// v38: custom Money categories, separate income/expense lists (old data gets empty lists).
+if(!db.settings.customMoneyCats||typeof db.settings.customMoneyCats!=='object'||Array.isArray(db.settings.customMoneyCats))db.settings.customMoneyCats={income:[],expense:[]};
+for(const t of ['income','expense']){const seen=new Set(),def=t==='income'?INCOME_CATS:EXPENSE_CATS;
+ db.settings.customMoneyCats[t]=(Array.isArray(db.settings.customMoneyCats[t])?db.settings.customMoneyCats[t]:[])
+  .map(c=>String(c||'').trim()).filter(c=>c&&!def.some(d=>d.toLowerCase()===c.toLowerCase())&&!seen.has(c.toLowerCase())&&seen.add(c.toLowerCase()))}
 if(!Array.isArray(db.sections))db.sections=[];
 if(!db.custom||typeof db.custom!=='object'||Array.isArray(db.custom))db.custom={};
 if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
@@ -84,7 +97,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=37;
+db.version=38;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -174,7 +187,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v37';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v38';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1052,10 +1065,12 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v37 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v38 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
-  const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
+  const usedCats=(()=>{const seen=new Set(),out=[];
+   for(const c of [...INCOME_CATS,...EXPENSE_CATS,...customMoneyCats('income'),...customMoneyCats('expense'),...db.money.map(m=>m.category)])
+    {const clean=String(c||'').trim();if(clean&&!seen.has(clean.toLowerCase())){seen.add(clean.toLowerCase());out.push(clean)}}return out})();
   const moneyPerson=m=>m.owner||m.member||m.person||'Family';
   const moneyOpts=filterOpts(db.money.map(moneyPerson));
   const list=[...db.money].reverse().filter(m=>(moneyFilter==='all'||(moneyFilter==='emi'?m.emi:m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(moneyPerson(m))===moneyPersonFilter));
@@ -1236,7 +1251,7 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v37</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v38</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
@@ -1245,7 +1260,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v37</p></div>`}
+ <p class="footer">Family One v38</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1552,8 +1567,10 @@ function openAdd(kind,editId,prefill){
  sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${isCustom?esc(customSec?customSec.name:'record'):titles[kind].replace(/^Add /,'')}</h2>
  ${kind==='money'?`<div class="seg"><button id="segE" class="${type==='expense'?'on':''}">Expense</button><button id="segI" class="${type==='income'?'on':''}">Income</button></div>
  <label id="fCatLabel">${type==='income'?'Income category':'Expense category'}</label>
- <select id="fCategory"><option value="">Select ${type} category</option>${moneyCats(type).map(c=>`<option ${editing&&editing.category===c?'selected':''}>${esc(c)}</option>`).join('')}<option value="__custom" ${editing&&editing.category&&!moneyCats(type).includes(editing.category)?'selected':''}>Custom category…</option></select>
- <input id="fCategoryCustom" placeholder="Custom category name" value="${editing&&editing.category&&!moneyCats(type).includes(editing.category)?esc(editing.category):''}" ${editing&&editing.category&&!moneyCats(type).includes(editing.category)?'':'hidden'}>
+  <select id="fCategory"><option value="">Select ${type} category</option>${moneyCats(type).map(c=>`<option ${editing&&editing.category===c?'selected':''}>${esc(c)}</option>`).join('')}${editing&&editing.category&&!moneyCats(type).includes(editing.category)?`<option selected>${esc(editing.category)}</option>`:''}<option value="__add_custom">+ Add custom category</option></select>
+  <div id="fCategoryCustomBox" class="customcatbox" hidden><input id="fCategoryCustom" placeholder="New ${type} category name" maxlength="60" autocomplete="off">
+  <div class="customcatbtns"><button type="button" class="primary" id="fCategoryCustomSave">Save category</button><button type="button" class="ghost" id="fCategoryCustomCancel">Cancel</button></div>
+  <p class="hint" id="fCategoryCustomMsg" role="status" aria-live="polite"></p></div>
  <label>Name</label><input id="fName" placeholder="e.g. EB bill" value="${editing?esc(editing.name):(prefill&&prefill!=='Family'?esc(prefill+' '):'')}"><label>Amount ₹</label><input id="fAmt" type="number" inputmode="numeric" value="${editing?esc(editing.amount):''}">
  <label>Date</label><input id="fDate" type="date" value="${editing&&editing.date?esc(editing.date):localToday()}">
  <label><input id="fEmi" type="checkbox" style="width:auto" ${editing&&editing.emi?'checked':''}> Monthly EMI</label>`
@@ -1675,15 +1692,23 @@ function openAdd(kind,editId,prefill){
  if(kind==='money'){const e=document.getElementById('segE'),i=document.getElementById('segI'),
    catSel=document.getElementById('fCategory'),catCustom=document.getElementById('fCategoryCustom'),
    catLabel=document.getElementById('fCatLabel'),nameEl=document.getElementById('fName');
-  const fillCats=()=>{const cur=catSel.value==='__custom'?catCustom.value.trim():catSel.value;
+  const catBox=document.getElementById('fCategoryCustomBox'),
+   catMsg=document.getElementById('fCategoryCustomMsg');let prevCat=catSel.value||'';
+  const fillCats=(keep)=>{const cur=keep!==undefined?keep:(catSel.value==='__add_custom'?prevCat:catSel.value);
    catLabel.textContent=(type==='income'?'Income':'Expense')+' category';
-   catSel.innerHTML='<option value="">Select '+type+' category</option>'+moneyCats(type).map(c=>'<option>'+esc(c)+'</option>').join('')+'<option value="__custom">Custom category…</option>';
-   if(cur&&moneyCats(type).includes(cur))catSel.value=cur;
-   else if(cur){catSel.value='__custom';catCustom.value=cur}
-   catCustom.hidden=catSel.value!=='__custom'};
-  catSel.onchange=()=>{catCustom.hidden=catSel.value!=='__custom';
-   if(catSel.value&&catSel.value!=='__custom'&&(!nameEl.value.trim()||[...INCOME_CATS,...EXPENSE_CATS].includes(nameEl.value.trim())))nameEl.value=catSel.value;
-   if(!catCustom.hidden)catCustom.focus()};
+   catSel.innerHTML='<option value="">Select '+type+' category</option>'+moneyCats(type).map(c=>'<option>'+esc(c)+'</option>').join('')
+    +(cur&&!moneyCats(type).includes(cur)?'<option selected>'+esc(cur)+'</option>':'')
+    +'<option value="__add_custom">+ Add custom category</option>';
+   catSel.value=cur||'';prevCat=catSel.value;catBox.hidden=true;catCustom.value='';catMsg.textContent=''};
+  catSel.onchange=()=>{if(catSel.value==='__add_custom'){catBox.hidden=false;catMsg.textContent='';catCustom.focus();return}
+   prevCat=catSel.value;catBox.hidden=true;
+   if(catSel.value&&(!nameEl.value.trim()||moneyCats('income').includes(nameEl.value.trim())||moneyCats('expense').includes(nameEl.value.trim())))nameEl.value=catSel.value};
+  document.getElementById('fCategoryCustomCancel').onclick=()=>{catBox.hidden=true;catCustom.value='';catMsg.textContent='';catSel.value=prevCat||''};
+  document.getElementById('fCategoryCustomSave').onclick=()=>{const clean=catCustom.value.trim();
+   if(!clean){catMsg.textContent='Enter a category name first.';catCustom.focus();return}
+   const existing=moneyCats(type).find(c=>c.toLowerCase()===clean.toLowerCase());
+   if(existing){fillCats(existing);toast('Category already exists: '+existing);return}
+   const saved=ensureCustomMoneyCat(type,clean);save();fillCats(saved);toast('Category saved: '+saved)};
   e.onclick=()=>{type='expense';e.classList.add('on');i.classList.remove('on');fillCats()};
   i.onclick=()=>{type='income';i.classList.add('on');e.classList.remove('on');fillCats()}}
  let chosenFile=null;
@@ -1884,7 +1909,8 @@ function openAdd(kind,editId,prefill){
   const name=document.getElementById('fName').value.trim();if(!name)return toast('Enter name');
   if(kind==='money'){const amt=+document.getElementById('fAmt').value;if(!(amt>0))return toast('Enter amount more than 0');
    let category=document.getElementById('fCategory').value;
-   if(category==='__custom')category=document.getElementById('fCategoryCustom').value.trim();
+   if(category==='__add_custom')return toast('Tap Save category first, or Cancel');
+   if(category)category=ensureCustomMoneyCat(type,category);
    const vals={type,name,category,amount:amt,date:document.getElementById('fDate').value||localToday(),
     emi:document.getElementById('fEmi').checked||/loan EMI/i.test(category),dueDay:+document.getElementById('fDate').value.slice(8)||1};
    if(editing)Object.assign(editing,vals);else db.money.push({id:uid(),...vals})}
@@ -2398,7 +2424,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:37,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:38,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2414,11 +2440,14 @@ function mergeBackup(raw){
   if(!Array.isArray(db[k]))db[k]=[];
   const ids=new Set(db[k].map(x=>x&&x.id));
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
- if(incoming.settings&&typeof incoming.settings==='object'){const localLock=db.settings.lock,localBio=db.settings.biometric;
+ if(incoming.settings&&typeof incoming.settings==='object'){const localLock=db.settings.lock,localBio=db.settings.biometric,localCats=clone(db.settings.customMoneyCats||{income:[],expense:[]});
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock;else delete db.settings.lock; // never let a restore change this phone's PIN
   if(localBio)db.settings.biometric=localBio;else delete db.settings.biometric; // face unlock is this phone only
-  if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim()}
+  if(String(incoming.settings.familyName||'').trim())db.settings.familyName=String(incoming.settings.familyName).trim();
+  // v38: restore unions custom categories, never drops local ones.
+  db.settings.customMoneyCats={income:[],expense:[]};
+  for(const t of ['income','expense'])for(const c of [...(localCats[t]||[]),...(((incoming.settings.customMoneyCats||{})[t])||[])])ensureCustomMoneyCat(t,c)}
  if(Array.isArray(incoming.sections))for(const sec of incoming.sections)
   if(sec&&sec.id&&sec.name){const ex=sectionById(sec.id);
    if(!ex){db.sections.push(clone(sec));added++}
@@ -2430,7 +2459,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=37;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=38;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
