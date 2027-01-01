@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=39; // v39: bill/EMI/insurance reminders in Family One (inbox kind:'bill', 3-days-before + due-day slider, yearly/one-time)
+const APP_VERSION=40; // v40: auto-synced bill reminder updates by externalId (e.g. Tata Capital due day 5 -> 3), paid history preserved
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -69,7 +69,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:39,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]}},money:[],people:[],
+const emptyDb=()=>({version:40,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]}},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -97,7 +97,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=39;
+db.version=40;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -187,7 +187,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v39';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v40';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1093,7 +1093,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v39 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v40 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
@@ -1248,7 +1248,7 @@ function render(){
  <p>With a Picker API key, Import opens Google's file picker so you can choose any file in your Drive. Without it, Import lists files this app created/uploaded (drive.file permission) and you can paste a Drive link for other files. To get a key: Google Cloud Console → enable Google Picker API → Credentials → Create API key.</p>
  <p>If Google shows an origin error, add this site origin to the OAuth client's Authorized JavaScript origins in Google Cloud Console.</p></details></div>
  <div class="settingsbox"><h3>🔁 Transactions Auto-Sync</h3>
- <p>New income/expense from <b>January 2027 onwards</b>, and loan / bill / insurance reminders, can come into Family One automatically from a private file in your own Google Drive (<b>Family-One-Transactions-Inbox.json</b>). It checks when you open Family One. Duplicates are skipped, existing records are never deleted or overwritten, and nothing is public.</p>
+ <p>New income/expense from <b>January 2027 onwards</b>, and loan / bill / insurance reminders, can come into Family One automatically from a private file in your own Google Drive (<b>Family-One-Transactions-Inbox.json</b>). It checks when you open Family One. Duplicates are skipped, bill reminder details (like due date) can be updated without losing paid history, records are never deleted by sync, and nothing is public.</p>
  <label class="toggle"><input type="checkbox" id="txnAutoSyncToggle" ${db.settings.txnAutoSyncEnabled?'checked':''}> Transactions Auto-Sync ${db.settings.txnAutoSyncEnabled?'ON':'OFF'}</label>
  <p class="hint" id="txnSyncSource">Source: ${driveState.inboxFileId?'Family-One-Transactions-Inbox.json in your Drive (file ID '+esc(driveState.inboxFileId)+')':'Not set up yet — tap Sync Now once; the app creates the private inbox file in your Drive.'}</p>
  <p class="hint" id="txnSyncLast">${txnSyncLastText()}</p>
@@ -1279,7 +1279,7 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v39</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v40</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
@@ -1288,7 +1288,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v39</p></div>`}
+ <p class="footer">Family One v40</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -2468,7 +2468,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:39,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:40,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2503,7 +2503,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=39;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=40;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
@@ -3152,7 +3152,7 @@ function openImportDrive(){
   save();close();screen='docs';render();toast('Imported from Drive link ✓')};
 }
 
-// ---- v37/v39: Auto-Sync (private Drive inbox; Jan 2027+ Money + bill reminders) ----
+// ---- v37/v39/v40: Auto-Sync (private Drive inbox; Jan 2027+ Money + bill reminders) ----
 // App creates Family-One-Transactions-Inbox.json first so drive.file can read it.
 // Muse appends records to that file ID; app merges new ones only. Never deletes.
 const TXN_INBOX_FILE='Family-One-Transactions-Inbox.json';
@@ -3193,7 +3193,7 @@ function refreshTxnSyncUI(){
 const txnNorm=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const txnMoneyKey=x=>x.type+'|'+txnNorm(x.name)+'|'+(+x.amount)+'|'+(x.date||'');
 function mergeInboxRecords(records){
- const out={added:0,addedMoney:0,addedBills:0,duplicates:0,ignored:0,invalid:0};
+ const out={added:0,addedMoney:0,addedBills:0,updated:0,updatedBills:0,duplicates:0,ignored:0,invalid:0};
  if(!Array.isArray(records))return out;
  const seenIds=new Set(db.money.map(x=>x&&x.externalId).filter(Boolean));
  const seenBillIds=new Set(db.bills.map(x=>x&&x.externalId).filter(Boolean));
@@ -3205,7 +3205,9 @@ function mergeInboxRecords(records){
   if(!r||typeof r!=='object'){out.invalid++;continue}
   const externalId=String(r.externalId||'').trim(),name=String(r.name||'').trim(),
    kind=String(r.kind||r.type||'').toLowerCase();
-  // v39: loan / bill / insurance reminder records. Merge-only, never overwrite.
+  // v39/v40: loan / bill / insurance reminder records. New externalId adds;
+  // same externalId updates editable fields in place (id + paid history kept).
+  // Tombstoned (deleted) bills are never resurrected or updated.
   if(kind==='bill'||kind==='reminder-bill'){
    const repeat=['monthly','yearly','once'].includes(String(r.repeat||'').toLowerCase())
      ?String(r.repeat).toLowerCase():(r.dueDate?'once':'monthly');
@@ -3215,13 +3217,29 @@ function mergeInboxRecords(records){
    const remindDays=remindRaw===undefined||remindRaw===null?3:Math.round(+remindRaw);
    const dueOk=repeat==='monthly'?(dueDay>=1&&dueDay<=31):!!billBaseDate({dueDate});
    if(!externalId||!name||!dueOk||!(amount>=0)||!(remindDays>=0&&remindDays<=60)){out.invalid++;continue}
-   const rec={id:uid(),externalId,name,amount,repeat,
+   if(tomb.has(externalId)||seenIds.has(externalId)){out.duplicates++;continue}
+   const fields={name,amount,repeat,
     dueDay:repeat==='monthly'?dueDay:+dueDate.slice(8),dueDate:repeat==='monthly'?'':dueDate,
     category:String(r.category||'Other').trim()||'Other',remindDays,
     owner:String(r.owner||'Family').trim()||'Family',note:String(r.note||'').trim(),
-    source:String(r.source||'Transactions Auto-Sync').trim(),
+    source:String(r.source||'Transactions Auto-Sync').trim()};
+   let existing=db.bills.find(x=>x&&x.externalId===externalId);
+   if(!existing){ // adopt a same name+repeat bill that has no externalId yet
+    // (e.g. created manually / deduped in v39) instead of duplicating it
+    const cands=db.bills.filter(x=>x&&!x.externalId&&txnNorm(x.name)===txnNorm(name)&&billRepeat(x)===repeat);
+    if(cands.length===1)existing=cands[0]}
+   if(existing){
+    const changed=['name','amount','repeat','dueDay','dueDate','category','remindDays','owner','note']
+     .some(k=>String(existing[k]??'')!==String(fields[k]??''));
+    if(!changed&&existing.externalId===externalId){out.duplicates++;continue}
+    seenBillKeys.delete(billKey(existing));
+    Object.assign(existing,fields,{externalId,updatedAt:Date.now()});
+    // id, paidMonths, paidOccurrences, paidYears, paidOnce, autoSyncedAt kept
+    seenBillIds.add(externalId);seenBillKeys.add(billKey(existing));
+    out.updated++;out.updatedBills++;continue}
+   const rec={id:uid(),externalId,...fields,
     paidMonths:[],paidOccurrences:[],autoSyncedAt:Date.now()};
-   if(seenBillIds.has(externalId)||seenIds.has(externalId)||tomb.has(externalId)||seenBillKeys.has(billKey(rec))){out.duplicates++;continue}
+   if(seenBillKeys.has(billKey(rec))){out.duplicates++;continue}
    db.bills.push(rec);seenBillIds.add(externalId);seenBillKeys.add(billKey(rec));
    out.added++;out.addedBills++;continue}
   const type=kind,amount=+r.amount,date=String(r.date||'').trim();
@@ -3286,11 +3304,14 @@ async function syncTransactions(opts={}){
    driveState.lastInboxResult='Inbox file format not recognised — nothing changed';saveDriveState();refreshTxnSyncUI();return false}
   const res=mergeInboxRecords(records);
   driveState.lastInboxSyncAt=Date.now();
-  driveState.lastInboxResult=res.added?('Synced '+res.added+' new record'+(res.added>1?'s':'')+(res.addedBills?' ('+res.addedBills+' bill reminder'+(res.addedBills>1?'s':'')+')':'')):'Already up to date';
+  const resParts=[];
+  if(res.added)resParts.push('Synced '+res.added+' new record'+(res.added>1?'s':'')+(res.addedBills?' ('+res.addedBills+' bill reminder'+(res.addedBills>1?'s':'')+')':''));
+  if(res.updated)resParts.push('Updated '+res.updated+' bill reminder'+(res.updated>1?'s':''));
+  driveState.lastInboxResult=resParts.length?resParts.join(' · '):'Already up to date';
   if(res.duplicates)driveState.lastInboxResult+=' · '+res.duplicates+' duplicate'+(res.duplicates>1?'s':'')+' skipped';
   saveDriveState();
-  if(res.added){saveLocal();scheduleDriveAuto();if(screen==='home'||screen==='money')render();
-   toast('✓ Synced '+res.added+' new record'+(res.added>1?'s':''))}
+  if(res.added||res.updated){saveLocal();scheduleDriveAuto();if(screen==='home'||screen==='money')render();
+   toast('✓ '+driveState.lastInboxResult.split(' · duplicate')[0])}
   else if(manual)toast('✓ Already up to date');
   txnSyncState='idle';refreshTxnSyncUI();
   if(screen==='settings')render();
