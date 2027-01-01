@@ -1,6 +1,18 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=36; // v36: EV Charging Log card/link removed (plan dropped by user)
+const APP_VERSION=37; // v37: Home version badge (Latest only after version.json confirms)
+// v37 update-check state (declared before first render; logic at file end).
+let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
+function versionBadgeText(){
+ if(updateInfo&&updateInfo.version>APP_VERSION)return '🆕 Family One v'+APP_VERSION+' · Update v'+updateInfo.version+' — tap';
+ if(updateCheckState==='latest')return '✓ Family One v'+APP_VERSION+' · Latest';
+ if(updateCheckState==='error')return 'Family One v'+APP_VERSION+' · Tap to check update';
+ return 'Family One v'+APP_VERSION+' · Checking…'}
+function versionBadgeHtml(){const st=(updateInfo&&updateInfo.version>APP_VERSION)?'update':updateCheckState;
+ return `<button type="button" id="versionBadge" class="versionbadge ${st}" aria-live="polite" aria-label="${versionBadgeText()}">${versionBadgeText()}</button>`}
+function refreshVersionBadge(){const b=document.getElementById('versionBadge');if(!b)return;
+ const st=(updateInfo&&updateInfo.version>APP_VERSION)?'update':updateCheckState;
+ b.className='versionbadge '+st;b.textContent=versionBadgeText();b.setAttribute('aria-label',versionBadgeText())}
 const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','trash'];
 // v31: Allow Drive folder access (drive.metadata.readonly + drive.file) so manually created Drive folders sync.
 // v29: Drive-to-app sync (Family One subfolders=sections, files=records by Drive id).
@@ -49,7 +61,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:36,settings:{familyName:'',sectionsV22:true},money:[],people:[],
+const emptyDb=()=>({version:37,settings:{familyName:'',sectionsV22:true},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -63,6 +75,8 @@ for(const k of COLLECTIONS){if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings||typeof db.settings!=='object')db.settings={familyName:''};
 if(removedSeeds>0)db.settings.seedsRemovedV6=true;
 db.settings.familyName=String(db.settings.familyName||'').trim();
+if(typeof db.settings.txnAutoSyncEnabled!=='boolean')db.settings.txnAutoSyncEnabled=false; // v37: ON only after Seenu enables once
+if(!Array.isArray(db.settings.txnSyncTombstones))db.settings.txnSyncTombstones=[];
 if(!Array.isArray(db.sections))db.sections=[];
 if(!db.custom||typeof db.custom!=='object'||Array.isArray(db.custom))db.custom={};
 if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
@@ -70,7 +84,7 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
  db.settings.sectionsV22=true}
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
-db.version=36;
+db.version=37;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -160,7 +174,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v36';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v37';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1016,7 +1030,8 @@ function render(){
   const steps=[[!!db.settings.familyName,'Set your family name','settings'],[db.people.length>0,'Add family members','family'],
    [db.docs.length>0,'Add your first document (Aadhaar, PAN…)','docs'],[driveState.connected,'Connect Google Drive backup','settings']];
   const showGuide=!db.settings.onboardDone&&steps.some(x=>!x[0]);
-  h=`<div class="greet"><b>Welcome${db.settings.familyName?', '+esc(db.settings.familyName):''}</b><span>Everything for your home, in one place.</span></div>
+  h=`<div class="greet"><div class="greettext"><b>Welcome${db.settings.familyName?', '+esc(db.settings.familyName):''}</b><span>Everything for your home, in one place.</span></div>${versionBadgeHtml()}</div>
+  ${txnSyncStripHtml()}
   ${showGuide?`<div class="guide"><div class="guidehead"><b>👋 Start here — 4 quick steps</b><button type="button" class="smallbtn" id="guideDone">Hide</button></div>
    ${steps.map(x=>`<button type="button" class="guidestep" data-go="${x[2]}"><span>${x[0]?'✅':'⬜'}</span>${x[1]}<em>›</em></button>`).join('')}</div>`:''}
   <button type="button" class="statusstrip" data-go="settings"><span>${bk[0]}</span><small>${esc(bk[1])}</small></button>
@@ -1037,7 +1052,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.reduce((a,b)=>a+ +b.amount,0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v36 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v37 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const mt=monthTotals();
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=[...new Set(db.money.map(m=>m.category).filter(Boolean))];
@@ -1189,6 +1204,13 @@ function render(){
  <button type="button" class="ghost" id="pickerKeySave">Save Picker API key</button>
  <p>With a Picker API key, Import opens Google's file picker so you can choose any file in your Drive. Without it, Import lists files this app created/uploaded (drive.file permission) and you can paste a Drive link for other files. To get a key: Google Cloud Console → enable Google Picker API → Credentials → Create API key.</p>
  <p>If Google shows an origin error, add this site origin to the OAuth client's Authorized JavaScript origins in Google Cloud Console.</p></details></div>
+ <div class="settingsbox"><h3>🔁 Transactions Auto-Sync</h3>
+ <p>New income/expense from <b>January 2027 onwards</b> can come into Money automatically from a private file in your own Google Drive (<b>Family-One-Transactions-Inbox.json</b>). It checks when you open Family One. Duplicates are skipped, existing records are never deleted or overwritten, and nothing is public.</p>
+ <label class="toggle"><input type="checkbox" id="txnAutoSyncToggle" ${db.settings.txnAutoSyncEnabled?'checked':''}> Transactions Auto-Sync ${db.settings.txnAutoSyncEnabled?'ON':'OFF'}</label>
+ <p class="hint" id="txnSyncSource">Source: ${driveState.inboxFileId?'Family-One-Transactions-Inbox.json in your Drive (file ID '+esc(driveState.inboxFileId)+')':'Not set up yet — tap Sync Now once; the app creates the private inbox file in your Drive.'}</p>
+ <p class="hint" id="txnSyncLast">${txnSyncLastText()}</p>
+ <p class="hint" id="txnSyncStatus" role="status" aria-live="polite">${esc(txnSyncStatusText())}</p>
+ <button type="button" class="primary" id="txnSyncNow">🔁 Sync Now</button></div>
  <div class="settingsbox"><h3>🔒 App lock (PIN)</h3>
  <p>${db.settings.lock?'PIN lock is ON. The app locks on open and after inactivity.':'Protect Aadhaar, PAN, money and medical details with a 4–8 digit PIN.'}</p>
  <label>${db.settings.lock?'New PIN (to change)':'Set PIN (4–8 digits)'}</label><input id="lockPin1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="8" placeholder="••••">
@@ -1214,7 +1236,7 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v36</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v37</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
@@ -1223,7 +1245,7 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v36</p></div>`}
+ <p class="footer">Family One v37</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1315,6 +1337,8 @@ function render(){
    :'Delete "'+(item?item.name:'this')+'"?';
   if(confirm(label+' It will stay in Trash for 30 days.')){const l=listForKind(kind),ix=l.findIndex(x=>x.id===id);
    if(ix>=0)l.splice(ix,1);
+   if(kind==='money'&&item&&item.externalId){if(!Array.isArray(db.settings.txnSyncTombstones))db.settings.txnSyncTombstones=[];
+    if(!db.settings.txnSyncTombstones.includes(item.externalId))db.settings.txnSyncTombstones.push(item.externalId)} // v37: auto-sync must not resurrect a deleted record
    const tr={id:uid(),kind,item,deletedAt:Date.now()};db.trash.unshift(tr);save();render();showUndo(tr)}});
  const qa=document.getElementById('quickAdd');if(qa)qa.onclick=openQuickAdd;
  const gd=document.getElementById('guideDone');if(gd)gd.onclick=()=>{db.settings.onboardDone=true;save();render()};
@@ -1324,6 +1348,11 @@ function render(){
  const in1=document.getElementById('installNow');if(in1)in1.onclick=doInstall;
  const in2=document.getElementById('installNow2');if(in2)in2.onclick=doInstall;
  const cu=document.getElementById('checkUpdate');if(cu)cu.onclick=()=>checkForUpdate(true);
+ const vb=document.getElementById('versionBadge');if(vb)vb.onclick=()=>{if(updateInfo&&updateInfo.version>APP_VERSION)applyUpdate();else checkForUpdate(true)};
+ const ts=document.getElementById('txnSyncStrip');if(ts)ts.onclick=()=>syncTransactions({interactive:true,manual:true});
+ const tst=document.getElementById('txnAutoSyncToggle');if(tst)tst.onchange=()=>{db.settings.txnAutoSyncEnabled=tst.checked;saveLocal();
+  if(tst.checked){toast('Transactions Auto-Sync ON');syncTransactions({interactive:true,manual:true})}else{txnSyncState='off';toast('Transactions Auto-Sync OFF');render()}};
+ const tsn=document.getElementById('txnSyncNow');if(tsn)tsn.onclick=()=>syncTransactions({interactive:true,manual:true});
  const sg=document.getElementById('showGuide');if(sg)sg.onclick=()=>{db.settings.onboardDone=false;db.settings.installDismissed=false;save();screen='home';render();toast('Guide shown on Home')};
  const ds=document.getElementById('docSearch');
  const applyDocFilter=()=>{const shown=applyRowFilter('#docList','owner',docOwnerFilter,searchQ.docs||'','docNoMatch');
@@ -2352,7 +2381,7 @@ const DEFAULT_DRIVE_CLIENT_ID='99310787676-b06ohcmgcppl8lcije18r6stncd23355.apps
 let driveState={};try{driveState=JSON.parse(localStorage.getItem(DRIVE_KEY))||{}}catch{driveState={}}
 driveState={clientId:String(driveState.clientId||''),connected:driveState.connected===true,
  fileId:String(driveState.fileId||''),lastSyncedAt:+driveState.lastSyncedAt||0,
- pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false,pickerApiKey:String(driveState.pickerApiKey||''),familyFolderId:String(driveState.familyFolderId||''),familyFolderLink:String(driveState.familyFolderLink||''),lastDriveScanAt:+driveState.lastDriveScanAt||0,metadataAccess:driveState.metadataAccess===true,metadataAccessAt:+driveState.metadataAccessAt||0,lastCopyAt:+driveState.lastCopyAt||0,oauthClientV32:driveState.oauthClientV32===true,reconnectV32:driveState.reconnectV32===true};
+ pendingSync:driveState.pendingSync===true,autoBackupEnabled:driveState.autoBackupEnabled!==false,pickerApiKey:String(driveState.pickerApiKey||''),familyFolderId:String(driveState.familyFolderId||''),familyFolderLink:String(driveState.familyFolderLink||''),lastDriveScanAt:+driveState.lastDriveScanAt||0,metadataAccess:driveState.metadataAccess===true,metadataAccessAt:+driveState.metadataAccessAt||0,lastCopyAt:+driveState.lastCopyAt||0,oauthClientV32:driveState.oauthClientV32===true,reconnectV32:driveState.reconnectV32===true,inboxFileId:String(driveState.inboxFileId||''),lastInboxSyncAt:+driveState.lastInboxSyncAt||0,lastInboxResult:String(driveState.lastInboxResult||'')};
 // v32: Drive OAuth moved to separate Family One Google project (family-one-519413).
 // Old EV-project tokens/grants do not apply: clear connected + folder-access state
 // once so the user reconnects Drive a single time. App data is untouched.
@@ -2369,7 +2398,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:36,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:37,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2401,7 +2430,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=36;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=37;
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
 const recordCount=()=>COLLECTIONS.reduce((a,k)=>a+(db[k]?.length||0),0)+customRecordCount();
@@ -3049,6 +3078,140 @@ function openImportDrive(){
    driveFileId:id||'',source:'drive-import',importedAt:Date.now(),createdAt:Date.now()});
   save();close();screen='docs';render();toast('Imported from Drive link ✓')};
 }
+
+// ---- v37: Transactions Auto-Sync (private Drive inbox, Jan 2027+ Money only) ----
+// App creates Family-One-Transactions-Inbox.json first so drive.file can read it.
+// Muse appends records to that file ID; app merges new ones only. Never deletes.
+const TXN_INBOX_FILE='Family-One-Transactions-Inbox.json';
+let txnSyncState='idle',txnSyncBusy=false,txnSyncLastAttempt=0;
+function txnSyncLastText(){const at=driveState.lastInboxSyncAt;
+ return 'Last synced: '+(at?new Date(at).toLocaleString('en-IN'):'Not synced yet')+
+  (driveState.lastInboxResult?' · Last result: '+driveState.lastInboxResult:'')}
+function txnSyncStatusText(){
+ if(!db.settings.txnAutoSyncEnabled)return 'Auto-sync is OFF. Turn it ON or tap Sync Now once to set up.';
+ if(txnSyncState==='checking')return 'Checking for new entries…';
+ if(txnSyncState==='reconnect')return 'Tap to reconnect Drive to sync.';
+ if(txnSyncState==='offline')return "Couldn't check — you appear offline. Tap to retry.";
+ if(txnSyncState==='corrupt')return "Couldn't read the inbox file — nothing was changed. Tap to retry.";
+ if(txnSyncState==='setup')return 'Tap Sync Now once to create the private inbox in your Drive.';
+ if(txnSyncState==='error')return "Couldn't check — tap to retry.";
+ return driveState.lastInboxResult||'Already up to date'}
+function txnSyncStripHtml(){
+ let main,sub;
+ if(!db.settings.txnAutoSyncEnabled){main='🔁 Transactions sync · Tap to set up auto-sync';sub='January 2027 onwards · private Drive inbox · duplicates skipped'}
+ else if(txnSyncState==='checking'){main='🔁 Transactions sync · Checking for new entries…';sub='Please wait a moment'}
+ else if(txnSyncState==='reconnect'){main='🔁 Transactions sync · Tap to reconnect Drive';sub='Google sign-in expired — one tap to continue'}
+ else if(txnSyncState==='offline'){main="🔁 Transactions sync · Couldn't check — offline";sub='Tap to retry when internet is back'}
+ else if(txnSyncState==='corrupt'){main="🔁 Transactions sync · Couldn't read inbox";sub='Nothing was changed · tap to retry'}
+ else if(txnSyncState==='setup'){main='🔁 Transactions sync · Tap to finish setup';sub='Creates the private inbox file in your Drive'}
+ else if(txnSyncState==='error'){main="🔁 Transactions sync · Couldn't check";sub='Tap to retry'}
+ else{main='✅ Transactions sync · '+(driveState.lastInboxResult||'Already up to date');
+  sub=driveState.lastInboxSyncAt?'Last synced '+new Date(driveState.lastInboxSyncAt).toLocaleString('en-IN'):'Tap to check now'}
+ return `<button type="button" class="txnstrip" id="txnSyncStrip" aria-live="polite"><span>${esc(main)}</span><small>${esc(sub)}</small></button>`}
+function refreshTxnSyncUI(){
+ const strip=document.getElementById('txnSyncStrip');
+ if(strip){const tmp=document.createElement('div');tmp.innerHTML=txnSyncStripHtml();
+  const fresh=tmp.firstElementChild;strip.replaceWith(fresh);
+  fresh.onclick=()=>syncTransactions({interactive:true,manual:true})}
+ const st=document.getElementById('txnSyncStatus');if(st)st.textContent=txnSyncStatusText();
+ const last=document.getElementById('txnSyncLast');if(last)last.textContent=txnSyncLastText();
+ const src=document.getElementById('txnSyncSource');
+ if(src&&driveState.inboxFileId)src.textContent='Source: Family-One-Transactions-Inbox.json in your Drive (file ID '+driveState.inboxFileId+')'}
+const txnNorm=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const txnMoneyKey=x=>x.type+'|'+txnNorm(x.name)+'|'+(+x.amount)+'|'+(x.date||'');
+function mergeInboxRecords(records){
+ const out={added:0,duplicates:0,ignored:0,invalid:0};
+ if(!Array.isArray(records))return out;
+ const seenIds=new Set(db.money.map(x=>x&&x.externalId).filter(Boolean));
+ const tomb=new Set(db.settings.txnSyncTombstones||[]);
+ const seenKeys=new Set(db.money.map(txnMoneyKey));
+ for(const r of records){
+  if(!r||typeof r!=='object'){out.invalid++;continue}
+  const externalId=String(r.externalId||'').trim(),type=String(r.type||'').toLowerCase(),
+   name=String(r.name||'').trim(),amount=+r.amount,date=String(r.date||'').trim();
+  if(!externalId||(type!=='income'&&type!=='expense')||!name||!(amount>0)||!/^\d{4}-\d{2}-\d{2}$/.test(date)){out.invalid++;continue}
+  if(date<'2027-01-01'){out.ignored++;continue} // Jan 2027 onwards only
+  const rec={id:uid(),externalId,type,name,category:String(r.category||'Other').trim()||'Other',
+   amount,date,owner:String(r.owner||'Family').trim()||'Family',
+   note:String(r.note||'').trim(),source:String(r.source||'Transactions Auto-Sync').trim(),
+   emi:false,dueDay:+date.slice(8)||1,autoSyncedAt:Date.now()};
+  if(seenIds.has(externalId)||tomb.has(externalId)||seenKeys.has(txnMoneyKey(rec))){out.duplicates++;continue}
+  db.money.push(rec);seenIds.add(externalId);seenKeys.add(txnMoneyKey(rec));out.added++}
+ return out}
+async function findTxnInboxFile(){
+ const q=encodeURIComponent("name='"+TXN_INBOX_FILE+"' and trashed=false");
+ const r=await driveFetch('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id,name,modifiedTime)&spaces=drive&orderBy=modifiedTime desc');
+ if(!r.ok)throw new Error('inbox_list_'+r.status);
+ return ((await r.json()).files||[])[0]||null}
+async function ensureTxnInboxFile(createIfMissing){
+ if(driveState.inboxFileId)return driveState.inboxFileId;
+ const found=await findTxnInboxFile().catch(()=>null);
+ if(found&&found.id){driveState.inboxFileId=found.id;saveDriveState();return found.id}
+ if(!createIfMissing)return '';
+ const parent=await ensureFamilyDriveFolder().catch(()=>null);
+ const boundary='familyone'+Date.now();
+ const meta={name:TXN_INBOX_FILE,mimeType:'application/json',
+  description:'Family One Transactions Auto-Sync inbox. Private. App-created so Family One can read it.'};
+ if(parent&&parent.id)meta.parents=[parent.id];
+ const content=JSON.stringify({app:'Family One Transactions Inbox',version:1,records:[]},null,2);
+ const body='--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(meta)+
+  '\r\n--'+boundary+'\r\nContent-Type: application/json\r\n\r\n'+content+'\r\n--'+boundary+'--';
+ const r=await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',
+  {method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body});
+ if(!r.ok)throw new Error('inbox_create_'+r.status);
+ driveState.inboxFileId=(await r.json()).id||'';saveDriveState();
+ return driveState.inboxFileId}
+async function syncTransactions(opts={}){
+ const interactive=opts.interactive===true,manual=opts.manual===true;
+ if(txnSyncBusy)return false;
+ if(!db.settings.txnAutoSyncEnabled&&!manual){txnSyncState='off';refreshTxnSyncUI();return false}
+ if(manual&&!db.settings.txnAutoSyncEnabled){db.settings.txnAutoSyncEnabled=true;saveLocal()}
+ if(!manual&&Date.now()-txnSyncLastAttempt<5*60*1000)return false; // throttle open/foreground checks
+ txnSyncLastAttempt=Date.now();
+ if(navigator.onLine===false){txnSyncState='offline';refreshTxnSyncUI();
+  if(manual)toast('Offline — transactions will sync when internet is back');return false}
+ txnSyncBusy=true;txnSyncState='checking';refreshTxnSyncUI();
+ try{
+  if(interactive){if(!driveReady()){await prepareDrive();throw new Error('gis_just_loaded')}
+   await requestDriveToken(true)}
+  else await ensureDriveToken(false); // silent; failure -> reconnect state, never false "synced"
+  driveState.connected=true;driveState.reconnectV32=false;saveDriveState();
+  const fileId=await ensureTxnInboxFile(interactive);
+  if(!fileId){txnSyncState='setup';refreshTxnSyncUI();return false}
+  const r=await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(fileId)+'?alt=media');
+  if(r.status===404){driveState.inboxFileId='';saveDriveState();txnSyncState='setup';refreshTxnSyncUI();return false}
+  if(!r.ok)throw new Error('inbox_download_'+r.status);
+  const text=await r.text();
+  let data;try{data=text.trim()?JSON.parse(text):{records:[]}}catch{txnSyncState='corrupt';
+   driveState.lastInboxResult='Inbox file could not be read — nothing changed';saveDriveState();refreshTxnSyncUI();
+   if(manual)toast('Inbox file could not be read — nothing changed');return false}
+  const records=Array.isArray(data)?data:(data&&Array.isArray(data.records)?data.records:null);
+  if(records===null){txnSyncState='corrupt';
+   driveState.lastInboxResult='Inbox file format not recognised — nothing changed';saveDriveState();refreshTxnSyncUI();return false}
+  const res=mergeInboxRecords(records);
+  driveState.lastInboxSyncAt=Date.now();
+  driveState.lastInboxResult=res.added?('Synced '+res.added+' new transaction'+(res.added>1?'s':'')):'Already up to date';
+  if(res.duplicates)driveState.lastInboxResult+=' · '+res.duplicates+' duplicate'+(res.duplicates>1?'s':'')+' skipped';
+  saveDriveState();
+  if(res.added){saveLocal();scheduleDriveAuto();if(screen==='home'||screen==='money')render();
+   toast('✓ Synced '+res.added+' new transaction'+(res.added>1?'s':''))}
+  else if(manual)toast('✓ Already up to date');
+  txnSyncState='idle';refreshTxnSyncUI();
+  if(screen==='settings')render();
+  return true;
+ }catch(e){
+  const m=String(e&&e.message||e);
+  txnSyncState=/popup|token|access_denied|gis_|google_timeout|401|auth/i.test(m)?'reconnect':'error';
+  refreshTxnSyncUI();
+  if(manual)toast(txnSyncState==='reconnect'?'Tap Sync Now and choose your Google account to reconnect Drive':'Could not check transactions — tap to retry');
+  return false;
+ }finally{txnSyncBusy=false;refreshTxnSyncUI()}}
+window.FamilyOneTxnSync={syncTransactions,mergeInboxRecords,ensureTxnInboxFile,
+ getState:()=>({state:txnSyncState,enabled:db.settings.txnAutoSyncEnabled,inboxFileId:driveState.inboxFileId,
+  lastInboxSyncAt:driveState.lastInboxSyncAt,lastInboxResult:driveState.lastInboxResult,
+  tombstones:[...(db.settings.txnSyncTombstones||[])]}),
+ _setStateForTest:st=>{txnSyncState=st;refreshTxnSyncUI()}};
+
 window.FamilyOneDocs={shareDoc,downloadDoc,openPrintDoc,docDownloadUrl,docDriveId};
 window.FamilyOneDrive={backupAllToDrive,restoreFromDrive,runDriveBackup,mergeBackup,backupObject,backupPreview,prepareDrive,driveReady,uploadDocumentToDrive,ensureTokenFromTap,getState:()=>driveState,openImportDrive,listAppDriveFiles,saveImportedDoc,parseDriveId,scheduleDriveAuto,ensureFamilyDriveFolder,ensureSectionDriveFolder,createMissingSectionDriveFolders,sectionDriveFolderLink,scanDriveToApp,syncFromDrive,allowDriveFolderAccess,DRIVE_SCOPE,DRIVE_META_SCOPE,DRIVE_FULL_SCOPE,getGrantedScopes:()=>driveGrantedScopes,runCopyToFolders,copyFilesToSectionFolders,ensureBuiltinDriveFolder,scheduleDriveToAppScan,listDriveChildren,findCustomByDriveId,_setStateForTest:patch=>{Object.assign(driveState,patch);saveDriveState()},_setTokenForTest:t=>{driveToken=t;driveTokenExp=Date.now()+3600e3}};
 
@@ -3060,10 +3223,11 @@ scheduleDriveToAppScan('open'); // throttled Drive -> app scan on open
 // Fix: version.json (network, no-cache) checked on open + when app regains focus;
 // if server version > APP_VERSION, show tap-to-update banner. Tap clears caches,
 // unregisters old service worker and reloads ?v=new. localStorage data untouched.
-let updateInfo=null,updateChecking=false,lastUpdateCheck=0;
 function updateStatusText(){if(updateInfo&&updateInfo.version>APP_VERSION)
   return '🆕 Update available: Family One v'+updateInfo.version+' (you have v'+APP_VERSION+'). Tap Check for update / the banner to update. Data is kept.';
- return '✅ You are on the latest version (v'+APP_VERSION+'), or no update found yet.'}
+ if(updateCheckState==='latest')return '✅ You are on the latest version (v'+APP_VERSION+').';
+ if(updateCheckState==='error')return 'Could not check for update (offline?). You are on v'+APP_VERSION+'.';
+ return 'Checking for update… You are on v'+APP_VERSION+'.'}
 function showUpdateBanner(){if(!updateInfo||updateInfo.version<=APP_VERSION)return;
  let b=document.getElementById('updateBanner');
  if(!b){b=document.createElement('button');b.type='button';b.id='updateBanner';
@@ -3074,19 +3238,19 @@ function showUpdateBanner(){if(!updateInfo||updateInfo.version<=APP_VERSION)retu
 async function checkForUpdate(manual){const now=Date.now();
  if(updateChecking)return updateInfo;
  if(!manual&&now-lastUpdateCheck<60000)return updateInfo; // throttle focus checks
- updateChecking=true;lastUpdateCheck=now;
+ updateChecking=true;lastUpdateCheck=now;updateCheckState='checking';refreshVersionBadge();
  const st=document.getElementById('updateStatus');
  if(manual&&st)st.textContent='Checking for update…';
  try{const r=await fetch('version.json?t='+now,{cache:'no-store'});
   if(!r.ok)throw new Error('HTTP '+r.status);
   const j=await r.json();const v=parseInt(j&&j.version,10);
-  if(v>APP_VERSION){updateInfo={version:v};showUpdateBanner();
+  if(v>APP_VERSION){updateInfo={version:v};updateCheckState='update';showUpdateBanner();refreshVersionBadge();
    if(st)st.textContent=updateStatusText();
    if(manual)toast('🆕 Update available v'+v+' — tap the banner to update')}
-  else{updateInfo=null;const b=document.getElementById('updateBanner');if(b)b.hidden=true;
+  else{updateInfo=null;updateCheckState='latest';refreshVersionBadge();const b=document.getElementById('updateBanner');if(b)b.hidden=true;
    if(st)st.textContent='✅ You are on the latest version (v'+APP_VERSION+').';
    if(manual)toast('✅ Latest version v'+APP_VERSION)}}
- catch(e){if(st)st.textContent='Could not check for update (offline?). You are on v'+APP_VERSION+'.';
+ catch(e){updateCheckState=updateInfo?'update':'error';refreshVersionBadge();if(st)st.textContent='Could not check for update (offline?). You are on v'+APP_VERSION+'.';
   if(manual)toast('Could not check for update — check internet')}
  finally{updateChecking=false}
  return updateInfo}
@@ -3099,8 +3263,8 @@ async function applyUpdate(){const v=updateInfo&&updateInfo.version;
  const u=new URL(location.href);u.searchParams.set('v',v||APP_VERSION);
  location.replace(u.toString())}
 window.FamilyOneUpdate={APP_VERSION,checkForUpdate,applyUpdate,getUpdateInfo:()=>updateInfo,
- _setUpdateInfoForTest:v=>{updateInfo=v?{version:v}:null;showUpdateBanner()}};
+ _setUpdateInfoForTest:v=>{updateInfo=v?{version:v}:null;updateCheckState=v?'update':'latest';showUpdateBanner();refreshVersionBadge()},getUpdateState:()=>updateCheckState};
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-checkForUpdate(false);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkForUpdate(false)});
-window.addEventListener('focus',()=>checkForUpdate(false));
+checkForUpdate(false);syncTransactions();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkForUpdate(false);syncTransactions()}});
+window.addEventListener('focus',()=>{checkForUpdate(false);syncTransactions()});
