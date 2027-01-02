@@ -262,3 +262,7 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .healthbar i{display:block;width:100%;max-width:34px;background:linear-gradient(#f2c14e,#2fbf9b);border-radius:7px 7px 3px 3px;min-height:4px}
 .healthbar small{color:#9fd8c9;font-size:10.5px}
 .healthbtns{display:grid;gap:8px;margin:12px 0}.healthbtns button{min-height:48px;width:100%}
+
+.weightchart{height:118px}.weightchart .healthbar i{background:linear-gradient(#7dffc4,#2fbf9b)}
+.healthhistory{margin-top:8px}.healthhistory .row{display:flex;justify-content:space-between;gap:10px;padding:10px 4px;border-bottom:1px solid #1d5a50}
+.healthhistory .row small{display:block;color:#9fd8c9;margin-top:2px}.healthhistory em{font-style:normal;color:#f2c14e;font-weight:900;white-space:nowrap}

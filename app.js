@@ -1059,7 +1059,7 @@ const customSub=x=>[x.driveMissing?'⚠️ Not seen in Drive — app record kept
 
 // v45 Health Sync: steps + weight via Muse + private Drive inbox, or manual. Older records stay in data/backup but are not shown.
 let healthView='dashboard',healthRange='today';
-const HEALTH_METRICS={steps:{icon:'👣',label:'Steps',unit:'steps'},weight:{icon:'⚖️',label:'Weight',unit:'kg'}};
+const HEALTH_METRICS={steps:{icon:'👣',label:'Steps',unit:'steps'},weight:{icon:'⚖️',label:'Weight (monthly)',unit:'kg'}};
 const healthSettings=()=>{if(!db.settings.healthSync||typeof db.settings.healthSync!=='object')
   db.settings.healthSync={enabled:false,configured:false,source:'',member:'Seenu',
    toggles:{steps:true,weight:true},lastSyncedAt:0};
@@ -1072,6 +1072,20 @@ const healthKey=x=>canonKey(x.member||'Seenu')+'|'+x.date+'|'+x.metric;
 function healthFor(member,date,metric){const list=healthEntries(member).filter(x=>x.date===date&&x.metric===metric);
  if(!list.length)return null;
  return list.sort((a,b)=>((b.manualCorrected?2:/manual/i.test(b.source||'')?1:0)-(a.manualCorrected?2:/manual/i.test(a.source||'')?1:0))||((b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0)))[0]}
+const healthMonthKey=iso=>String(iso||'').slice(0,7);
+const healthShiftMonth=(ym,n)=>{const d=new Date(ym+'-01T00:00:00');d.setMonth(d.getMonth()+n);
+ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+const healthMonthLabel=ym=>new Date(ym+'-01T00:00:00').toLocaleDateString('en-IN',{month:'short',year:'numeric'});
+const healthMonthShort=ym=>new Date(ym+'-01T00:00:00').toLocaleDateString('en-IN',{month:'short'});
+function healthWeightForMonth(member,ym){const list=healthEntries(member).filter(x=>x.metric==='weight'&&healthMonthKey(x.date)===ym);
+ if(!list.length)return null;
+ return list.sort((a,b)=>((b.manualCorrected?2:/manual/i.test(b.source||'')?1:0)-(a.manualCorrected?2:/manual/i.test(a.source||'')?1:0))
+  ||((b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0))||String(b.date).localeCompare(String(a.date)))[0]}
+const healthMonthlyWeights=(member,endYm,count=6)=>[...Array(count)].map((_,i)=>{const ym=healthShiftMonth(endYm,i-(count-1));
+ return{ym,entry:healthWeightForMonth(member,ym)}});
+const healthWeightDiff=(cur,prev)=>{if(!cur||!prev)return'';
+ const d=Math.round((+cur.value-+prev.value)*10)/10;
+ return d===0?'same as last month':(d>0?'▲ +':'▼ ')+d+' kg vs last month'};
 const shiftDay=(iso,n)=>{const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()+n);
  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 function healthFmt(metric,value){if(value===null||value===undefined||value===''||isNaN(+value))return '—';
@@ -1080,12 +1094,12 @@ function healthFmt(metric,value){if(value===null||value===undefined||value===''|
 const healthLastSyncText=()=>{const at=healthSettings().lastSyncedAt||driveState.lastInboxSyncAt;
  return at?'Last synced '+new Date(at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'Not synced yet'};
 function healthHomeCardHtml(){const member=healthMember(),today=localToday();
- const s=healthFor(member,today,'steps'),w=healthFor(member,today,'weight')||healthEntries(member).filter(x=>x.metric==='weight').sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
+ const s=healthFor(member,today,'steps'),ym=healthMonthKey(today),w=healthWeightForMonth(member,ym);
  const any=healthEntries(member).length;
  return `<button type="button" class="healthcard" id="healthHomeCard"><span class="healthhead"><b>❤️ Health · ${esc(member)}</b><em>Open ›</em></span>
  <span class="healthgrid"><span>👣<b>${s?healthFmt('steps',s.value):'—'}</b><small>steps today</small></span>
- <span>⚖️<b>${w?healthFmt('weight',w.value):'—'}</b><small>weight</small></span></span>
- <small class="healthsub">${any?esc(healthLastSyncText())+' · via Muse / manual':'No health data yet · Tap to connect or add manually'}</small></button>`}
+ <span>⚖️<b>${w?healthFmt('weight',w.value):'—'}</b><small>weight · ${esc(healthMonthShort(ym))} monthly</small></span></span>
+ <small class="healthsub">${any?(w?esc(healthLastSyncText())+' · via Muse / manual':'⚖️ Add '+esc(healthMonthLabel(ym))+' monthly weight'):'No health data yet · Tap to connect or add manually'}</small></button>`}
 function healthConnectHtml(){const hs=healthSettings();
  const members=[...new Set([...(db.people||[]).map(p=>p.name).filter(Boolean),...MEMBERS.filter(m=>m!=='Family'&&m!=='Other')])];
  const src=hs.source||'apple';
@@ -1094,9 +1108,9 @@ function healthConnectHtml(){const hs=healthSettings();
  <p class="privacywarn">ℹ️ This web app cannot directly read Apple Health or Android Health Connect. So sync works through Muse and your private Drive, or later through the native app. Manual entry is always available.</p>
  <label class="healthsrc"><input type="radio" name="healthSource" value="apple" ${src==='apple'?'checked':''}><span><b>🍎 Apple Health via Muse</b><small>Recommended for iPhone · Apple Health → Muse → Private Drive → Family One</small></span></label>
  <label class="healthsrc"><input type="radio" name="healthSource" value="android" ${src==='android'?'checked':''}><span><b>🤖 Android Health Connect</b><small>Same Muse / private Drive route now · direct later in native app</small></span></label>
- <label class="healthsrc"><input type="radio" name="healthSource" value="manual" ${src==='manual'?'checked':''}><span><b>✍️ Manual entry only</b><small>Type steps and weight yourself</small></span></label>
+ <label class="healthsrc"><input type="radio" name="healthSource" value="manual" ${src==='manual'?'checked':''}><span><b>✍️ Manual entry only</b><small>Type steps daily and weight monthly yourself</small></span></label>
  <h3>What to sync</h3>
- ${Object.entries(HEALTH_METRICS).map(([m,meta])=>`<label class="toggle healthtoggle"><input type="checkbox" data-health-toggle="${m}" ${hs.toggles[m]?'checked':''}> ${meta.icon} ${meta.label}</label>`).join('')}
+ ${Object.entries(HEALTH_METRICS).map(([m,meta])=>`<label class="toggle healthtoggle"><input type="checkbox" data-health-toggle="${m}" ${hs.toggles[m]?'checked':''}> ${meta.icon} ${meta.label}${m==='steps'?' (daily)':''}</label>`).join('')}
  <button type="button" class="primary" id="healthConnectBtn">${hs.enabled?'Save health sync settings':'Connect health sync'}</button>
  <button type="button" class="ghost" id="healthManualBtn">Add manually instead</button>
  ${hs.enabled?'<button type="button" class="ghost" id="healthDisconnectBtn">Disconnect health sync</button>':''}
@@ -1104,27 +1118,42 @@ function healthConnectHtml(){const hs=healthSettings();
 function healthDashboardHtml(){const member=healthMember(),today=localToday();
  const date=healthRange==='yesterday'?shiftDay(today,-1):today;
  const days=[...Array(7)].map((_,i)=>shiftDay(today,i-6));
- const val=m=>{if(healthRange!=='7days'){const e=healthFor(member,date,m);return e?+e.value:null}
-  const vals=days.map(d=>healthFor(member,d,m)).filter(Boolean).map(e=>+e.value);
-  if(!vals.length)return null;return m==='weight'?vals[vals.length-1]:vals.reduce((a,b)=>a+b,0)/vals.length};
+ const ym=healthMonthKey(today),lastYm=healthShiftMonth(ym,-1);
+ const weightNow=healthWeightForMonth(member,ym),weightLast=healthWeightForMonth(member,lastYm);
+ const monthly=healthMonthlyWeights(member,ym,6);
+ const stepVal=()=>{if(healthRange!=='7days'){const e=healthFor(member,date,'steps');return e?+e.value:null}
+  const vals=days.map(d=>healthFor(member,d,'steps')).filter(Boolean).map(e=>+e.value);
+  return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null};
  const stepVals=days.map(d=>{const e=healthFor(member,d,'steps');return e?+e.value:0});
  const maxStep=Math.max(...stepVals,1),avgStep=stepVals.filter(Boolean).length?Math.round(stepVals.reduce((a,b)=>a+b,0)/stepVals.filter(Boolean).length):0;
- const recent=[...healthEntries(member)].sort((a,b)=>String(b.date).localeCompare(String(a.date))||((b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0))).slice(0,14);
+ const weightMonths=[...new Set(healthEntries(member).filter(x=>x.metric==='weight').map(x=>healthMonthKey(x.date)))];
+ const recent=[...healthEntries(member).filter(x=>x.metric==='steps'),
+  ...weightMonths.map(m=>healthWeightForMonth(member,m)).filter(Boolean)]
+  .sort((a,b)=>String(b.date).localeCompare(String(a.date))||((b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0))).slice(0,14);
  if(!healthEntries(member).length)return `<div class="settingsbox healthbox healthEmpty"><h3>❤️ No health data yet</h3>
-  <p class="hint">Connect Apple Health via Muse, or add steps and weight manually. Connecting is optional — your medical records below stay unchanged.</p>
+  <p class="hint">Connect Apple Health via Muse, or add steps daily and weight monthly manually. Connecting is optional — your medical records below stay unchanged.</p>
   <button type="button" class="primary" id="healthConnectOpen">Connect health sync</button>
   <button type="button" class="ghost" id="healthManualBtn">Add manually</button></div>`;
  return `<div class="settingsbox healthbox"><div class="healthhead"><b>❤️ Health · ${esc(member)}</b><span>${healthSettings().enabled?'Synced ✓':'Manual / synced entries'}</span></div>
- <p class="hint">${esc(healthLastSyncText())}${healthRange==='7days'?' · showing 7-day average (weight = latest)':''}</p>
+ <p class="hint">${esc(healthLastSyncText())}${healthRange==='7days'?' · steps showing 7-day average':''} · Weight is monthly</p>
  <div class="seg healthseg">${[['today','Today'],['yesterday','Yesterday'],['7days','7 days']].map(x=>`<button type="button" data-health-range="${x[0]}" class="${healthRange===x[0]?'on':''}">${x[1]}</button>`).join('')}</div>
- <div class="healthcards">${Object.entries(HEALTH_METRICS).map(([m,meta])=>`<div class="healthmetric"><span>${meta.icon} ${meta.label}</span><b>${healthFmt(m,val(m))}</b><small>${healthRange==='7days'?(m==='weight'?'latest':'daily average'):fmtDate(date)}</small></div>`).join('')}</div>
+ <div class="healthcards"><div class="healthmetric"><span>👣 Steps (daily)</span><b>${healthFmt('steps',stepVal())}</b><small>${healthRange==='7days'?'daily average':fmtDate(date)}</small></div>
+ <div class="healthmetric"><span>⚖️ Weight (monthly)</span><b>${weightNow?healthFmt('weight',weightNow.value):'—'}</b><small>${esc(healthMonthLabel(ym))}${weightNow&&weightLast?' · '+esc(healthWeightDiff(weightNow,weightLast)):weightLast?' · last month '+esc(healthFmt('weight',weightLast.value)):''}</small></div></div>
+ ${weightNow?'':`<div class="privacywarn">⚖️ Monthly weight due — add your ${esc(healthMonthLabel(ym))} weight. <button type="button" class="smallbtn" id="healthWeightBtn">Add monthly weight</button></div>`}
  <h3>👣 Steps — last 7 days</h3><div class="healthchart">${days.map((d,i)=>`<div class="healthbar"><i style="height:${Math.max(4,Math.round(stepVals[i]/maxStep*100))}%"></i><small>${new Date(d+'T00:00:00').toLocaleDateString('en-IN',{weekday:'narrow'})}</small><small>${stepVals[i]?Math.round(stepVals[i]/100)/10+'k':'—'}</small></div>`).join('')}</div>
  <p class="hint">Average ${avgStep.toLocaleString('en-IN')} steps/day on days with data.</p>
+ <h3>⚖️ Weight — monthly trend</h3>
+ <div class="healthchart weightchart">${monthly.map(x=>{const vals=monthly.filter(y=>y.entry).map(y=>+y.entry.value);
+   const min=vals.length?Math.min(...vals):0,max=vals.length?Math.max(...vals):1,span=Math.max(max-min,1);
+   const h=x.entry?35+Math.round((+x.entry.value-min)/span*65):4;
+   return `<div class="healthbar"><small>${x.entry?esc(healthFmt('weight',x.entry.value)):'—'}</small><i style="height:${h}%"></i><small>${esc(healthMonthShort(x.ym))}</small></div>`}).join('')}</div>
+ <div class="healthhistory">${monthly.filter(x=>x.entry).slice().reverse().map(x=>{const prev=healthWeightForMonth(member,healthShiftMonth(x.ym,-1));
+   return `<div class="row"><span>⚖️ ${esc(healthMonthLabel(x.ym))} weight<small>${prev?esc(healthWeightDiff(x.entry,prev)):'Monthly entry'}</small></span><em>${esc(healthFmt('weight',x.entry.value))}</em></div>`}).join('')||'<p class="hint">No monthly weight yet.</p>'}</div>
  <div class="healthbtns"><button type="button" class="primary" id="healthSyncNow">🔁 Sync now</button>
  <button type="button" class="ghost" id="healthManualBtn">✍️ Add manually</button>
  <button type="button" class="ghost" id="healthConnectOpen">⚙️ Sync settings</button></div>
- <p class="hint">Manual entry can correct any synced value — sync will never overwrite your correction.</p>
- <h3>Recent health entries</h3><div id="healthList">${recent.map(e=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="health" data-edit-id="${esc(e.id)}"><span>${HEALTH_METRICS[e.metric]?.icon||'❤️'} ${esc(HEALTH_METRICS[e.metric]?.label||e.metric)} — ${esc(healthFmt(e.metric,e.value))}<small>${esc(fmtDate(e.date))} · ${esc(e.member||member)} · ${esc(e.manualCorrected?'Manual correction':(e.source||'Manual'))}${e.note?' · '+esc(e.note):''}</small></span><em>›</em></button>${actBtns('health',e.id)}</div>`).join('')}</div></div>`}
+ <p class="hint">Steps are daily. Weight is one entry per month — your latest manual correction for the month is shown, and sync will not overwrite it.</p>
+ <h3>Recent health entries</h3><div id="healthList">${recent.map(e=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="health" data-edit-id="${esc(e.id)}"><span>${HEALTH_METRICS[e.metric]?.icon||'❤️'} ${esc(HEALTH_METRICS[e.metric]?.label||e.metric)} — ${esc(healthFmt(e.metric,e.value))}<small>${esc(e.metric==='weight'?healthMonthLabel(healthMonthKey(e.date))+' · monthly':fmtDate(e.date))} · ${esc(e.member||member)} · ${esc(e.manualCorrected?'Manual correction':(e.source||'Manual'))}${e.note?' · '+esc(e.note):''}</small></span><em>›</em></button>${actBtns('health',e.id)}</div>`).join('')}</div></div>`}
 function healthScreenHtml(){return `<button type="button" class="ghost" id="healthBack">‹ Medical</button>`+
  (healthView==='connect'?healthConnectHtml():healthDashboardHtml())}
 function bindHealth(){const go=(view)=>{healthView=view;screen='health';render();scrollTo(0,0)};
@@ -1133,6 +1162,8 @@ function bindHealth(){const go=(view)=>{healthView=view;screen='health';render()
  document.querySelectorAll('[data-health-range]').forEach(b=>b.onclick=()=>{healthRange=b.dataset.healthRange;render()});
  const co=document.getElementById('healthConnectOpen');if(co)co.onclick=()=>go('connect');
  const mb=document.getElementById('healthManualBtn');if(mb)mb.onclick=()=>openAdd('health',null,healthMember());
+ const wb=document.getElementById('healthWeightBtn');if(wb)wb.onclick=()=>{openAdd('health',null,healthMember());
+  const ms=document.getElementById('fHealthMetric');if(ms){ms.value='weight';ms.dispatchEvent(new Event('change'))}};
  const sn=document.getElementById('healthSyncNow');if(sn)sn.onclick=async()=>{sn.disabled=true;sn.textContent='Syncing…';
   const ok=await syncTransactions({interactive:true,manual:true});healthSettings().lastSyncedAt=Date.now();saveLocal();render();
   if(!ok)toast('Sync could not finish — check Drive connection in Settings')};
@@ -1795,9 +1826,10 @@ function openAdd(kind,editId,prefill){
  :kind==='health'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):(prefill||healthMember()))}
  <label>Health item</label><select id="fHealthMetric">${Object.entries(HEALTH_METRICS).map(([m,meta])=>`<option value="${m}" ${editing&&editing.metric===m?'selected':''}>${meta.icon} ${meta.label} (${meta.unit})</option>`).join('')}</select>
  <div id="fHealthValueBox"><label id="fHealthValueLabel">Value</label><input id="fHealthValue" type="number" inputmode="decimal" step="any" min="0" value="${editing&&HEALTH_METRICS[editing.metric]?esc(editing.value):''}" placeholder="e.g. 5000 steps / 78.4 kg"></div>
- <label>Date</label><input id="fHealthDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
+ <div id="fHealthDateBox"><label>Date</label><input id="fHealthDate" type="date" value="${editing?esc(editing.date||''):localToday()}"></div>
+ <div id="fHealthMonthBox" hidden><label>Month (one weight per month)</label><input id="fHealthMonth" type="month" value="${editing?esc(String(editing.date||localToday()).slice(0,7)):localToday().slice(0,7)}"></div>
  <label>Note (optional)</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
- <p class="hint">Manual entry corrects synced data for the same member, date and item. Sync will not overwrite it.</p>`
+ <p class="hint">Steps are daily. Weight is monthly — saving again for the same month updates that month's weight. Sync will not overwrite your manual correction.</p>`
  :kind==='medical'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):(prefill||'Family'))}
  <label>Title / reason</label><input id="fName" value="${editing?esc(medTitle(editing)):''}" placeholder="e.g. Fever — doctor visit">
  <label>Date</label><input id="fMedDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
@@ -1866,7 +1898,10 @@ function openAdd(kind,editId,prefill){
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('fCancel').onclick=close;
  if(kind==='health'){const ms=document.getElementById('fHealthMetric');
-  const syncHealthForm=()=>{document.getElementById('fHealthValueLabel').textContent='Value ('+HEALTH_METRICS[ms.value].unit+')'};
+  const syncHealthForm=()=>{const monthly=ms.value==='weight';
+   document.getElementById('fHealthValueLabel').textContent='Value ('+HEALTH_METRICS[ms.value].unit+(monthly?' · monthly':' · daily')+')';
+   document.getElementById('fHealthDateBox').hidden=monthly;
+   document.getElementById('fHealthMonthBox').hidden=!monthly};
   ms.onchange=syncHealthForm;syncHealthForm()}
  if(kind==='money'){const e=document.getElementById('segE'),i=document.getElementById('segI'),
    catSel=document.getElementById('fCategory'),catCustom=document.getElementById('fCategoryCustom'),
@@ -2084,7 +2119,9 @@ function openAdd(kind,editId,prefill){
  document.getElementById('fSave').onclick=()=>{
   if(kind==='health'){const member=memberValue('fMember')||healthMember(),
    metric=document.getElementById('fHealthMetric').value,
-   date=document.getElementById('fHealthDate').value||localToday();
+   month=document.getElementById('fHealthMonth')?.value||localToday().slice(0,7),
+   date=metric==='weight'?month+'-01':(document.getElementById('fHealthDate').value||localToday());
+   if(metric==='weight'&&!/^\d{4}-\d{2}$/.test(month))return toast('Choose the weight month');
    if(!HEALTH_METRICS[metric])return toast('Choose Steps or Weight');const value=+document.getElementById('fHealthValue').value;
    if(!(value>=0)||value===''||isNaN(value))return toast('Enter a valid health value');
    if(metric!=='steps'&&!(value>0))return toast('Enter a value more than 0');
@@ -2092,10 +2129,14 @@ function openAdd(kind,editId,prefill){
     unit:HEALTH_METRICS[metric].unit,date,note:document.getElementById('fNote').value.trim(),
     source:editing&&editing.externalId?'Manual correction':'Manual',manualCorrected:!!(editing&&editing.externalId),updatedAt:Date.now()};
    if(editing)Object.assign(editing,vals);
+   else if(metric==='weight'){const ex=healthWeightForMonth(member,month);
+    const hadExternal=db.health.some(x=>x&&x.metric==='weight'&&canonKey(x.member||'Seenu')===canonKey(member)&&healthMonthKey(x.date)===month&&x.externalId);
+    if(ex)Object.assign(ex,vals,{source:hadExternal?'Manual correction':'Manual',manualCorrected:hadExternal});
+    else db.health.push({id:uid(),...vals,createdAt:Date.now()})}
    else{const ex=db.health.find(x=>healthKey(x)===healthKey(vals));
     if(ex)Object.assign(ex,vals,{source:ex.externalId?'Manual correction':'Manual',manualCorrected:!!ex.externalId});
     else db.health.push({id:uid(),...vals,createdAt:Date.now()})}
-   healthSettings().member=member;save();close();screen='health';healthView='dashboard';render();toast('Health entry saved ✓');return}
+   healthSettings().member=member;save();close();screen='health';healthView='dashboard';render();toast(metric==='weight'?'Monthly weight saved ✓':'Health entry saved ✓');return}
   if(kind==='docs'){saveDocument();return}
   if(kind==='medical'){saveMedical();return}
   if(kind==='school'){saveSchool();return}
@@ -3406,7 +3447,8 @@ function mergeInboxRecords(records){
    const fields={name:HEALTH_METRICS[metric].label+' — '+healthFmt(metric,value),member,metric,value,
     unit:String(r.unit||HEALTH_METRICS[metric].unit),date,note:String(r.note||'').trim(),
     source:String(r.source||'Apple Health via Muse').trim(),externalId,autoSyncedAt:Date.now()};
-   let existing=db.health.find(x=>x&&x.externalId===externalId)||db.health.find(x=>healthKey(x)===healthKey(fields));
+   if(metric==='weight'&&db.health.some(x=>x&&x.metric==='weight'&&canonKey(x.member||'Seenu')===canonKey(member)&&healthMonthKey(x.date)===healthMonthKey(date)&&(x.manualCorrected||/manual/i.test(x.source||'')))){out.duplicates++;continue}
+    let existing=db.health.find(x=>x&&x.externalId===externalId)||db.health.find(x=>healthKey(x)===healthKey(fields));
    if(existing){
     if(existing.manualCorrected||/manual/i.test(existing.source||'')){out.duplicates++;continue}
     if(+existing.value===value&&existing.externalId===externalId){out.duplicates++;continue}
@@ -3494,7 +3536,7 @@ async function syncTransactions(opts={}){
   if(manual)toast(txnSyncState==='reconnect'?'Tap Sync Now and choose your Google account to reconnect Drive':'Could not check transactions — tap to retry');
   return false;
  }finally{txnSyncBusy=false;refreshTxnSyncUI()}}
-window.FamilyOneHealth={healthFor,healthFmt,healthSettings,healthEntries,getDb:()=>db};
+window.FamilyOneHealth={healthFor,healthWeightForMonth,healthMonthlyWeights,healthFmt,healthSettings,healthEntries,getDb:()=>db};
 window.FamilyOneTxnSync={syncTransactions,mergeInboxRecords,ensureTxnInboxFile,
  getState:()=>({state:txnSyncState,enabled:db.settings.txnAutoSyncEnabled,inboxFileId:driveState.inboxFileId,
   lastInboxSyncAt:driveState.lastInboxSyncAt,lastInboxResult:driveState.lastInboxResult,
