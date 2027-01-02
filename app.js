@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=47; // v47: Photos & Memories (Masonry Collage); v46 data preserved
+const APP_VERSION=48; // v48: Member Permissions (cards/profiles/records); v47 data preserved
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -69,7 +69,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],memories:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:47,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0},growth:{child:'',profiles:{}}},money:[],people:[],
+const emptyDb=()=>({version:48,settings:{familyName:'',sectionsV22:true,permissions:{masterName:'Seenu',members:{},memberMap:{}},customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0},growth:{child:'',profiles:{}}},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],memories:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -102,7 +102,11 @@ if(!db.settings.healthSync||typeof db.settings.healthSync!=='object')db.settings
 for(const k of ['growth','vaccines','milestones','memories'])if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
 if(!db.settings.growth.profiles||typeof db.settings.growth.profiles!=='object')db.settings.growth.profiles={};
-db.version=47;
+if(!db.settings.permissions||typeof db.settings.permissions!=='object'||Array.isArray(db.settings.permissions))db.settings.permissions={masterName:'Seenu',members:{},memberMap:{}};
+if(!db.settings.permissions.members||typeof db.settings.permissions.members!=='object')db.settings.permissions.members={};
+if(!db.settings.permissions.memberMap||typeof db.settings.permissions.memberMap!=='object')db.settings.permissions.memberMap={};
+if(!db.settings.permissions.masterName)db.settings.permissions.masterName='Seenu';
+db.version=48;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -145,16 +149,234 @@ syncState={familyId:String(syncState.familyId||''),role:String(syncState.role||'
  lastSyncedAt:+syncState.lastSyncedAt||0,pending:syncState.pending===true,
  userEmail:String(syncState.userEmail||''),userName:String(syncState.userName||''),
  pendingJoinCode:String(syncState.pendingJoinCode||'')};
-let syncMeta={hashes:{},stamps:{},data:{},cols:{}};
+let syncMeta={hashes:{},stamps:{},data:{},cols:{},allowed:{}};
 try{const m=JSON.parse(localStorage.getItem(SYNC_META_KEY));if(m&&typeof m==='object')
- syncMeta={hashes:m.hashes||{},stamps:m.stamps||{},data:m.data||{},cols:m.cols||{}}}catch{}
+ syncMeta={hashes:m.hashes||{},stamps:m.stamps||{},data:m.data||{},cols:m.cols||{},allowed:m.allowed||{}}}catch{}
 const saveSyncState=()=>{try{localStorage.setItem(SYNC_KEY,JSON.stringify(syncState))}catch{}};
 const saveSyncMeta=()=>{try{localStorage.setItem(SYNC_META_KEY,JSON.stringify(syncMeta))}catch{}};
 try{const joinParam=new URLSearchParams(location.search).get('join');
  if(joinParam){syncState.pendingJoinCode=joinParam.trim().toUpperCase();saveSyncState()}}catch{}
-const canDelete=()=>!syncState.familyId||syncState.role==='master';
+const canDelete=()=>!permPreviewAs&&(!syncState.familyId||syncState.role==='master');
 function guardDelete(){if(canDelete())return true;
  toast('🔒 Only the master admin can delete. Ask the master admin.');return false}
+// ---- v48 Member Permissions ----
+// Master sees all + only master edits permissions/deletes. Per member:
+// card/section toggles, member-profile visibility, per-record visibility
+// (rec._vis {mode:'family'|'only'|'selected',members:[names]}; absent =
+// whole family, so all existing data stays visible by default).
+// Server side: each synced record carries allowedUids; Firestore rules +
+// member query (array-contains) mean hidden records are never sent to a
+// member phone. Preview-as-member is session-only and never saved.
+let permPreviewAs='',permView='list',permMember='';
+const permNorm=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const permKey=v=>{try{return canonKey(v)}catch{return permNorm(v)}};
+function permSettings(){if(!db.settings.permissions||typeof db.settings.permissions!=='object')
+ db.settings.permissions={masterName:'Seenu',members:{},memberMap:{}};
+ const p=db.settings.permissions;
+ if(!p.members||typeof p.members!=='object')p.members={};
+ if(!p.memberMap||typeof p.memberMap!=='object')p.memberMap={};
+ if(!p.masterName)p.masterName='Seenu';return p}
+const permMasterName=()=>permSettings().masterName||'Seenu';
+function permPeople(){const seen=new Map();
+ const add=n=>{n=String(n||'').trim();if(!n||permNorm(n)==='family'||permNorm(n)==='other')return;
+  const k=permKey(n);if(!seen.has(k))seen.set(k,n)};
+ add(permMasterName());(db.people||[]).forEach(x=>add(x&&x.name));
+ ['Yasodha','Harini','Pranava Vel'].forEach(add);return[...seen.values()]}
+function permEntry(name){const p=permSettings(),k=permKey(name);
+ if(!p.members[k]||typeof p.members[k]!=='object')p.members[k]={name,cards:{},profiles:{}};
+ const e=p.members[k];e.name=name;
+ if(!e.cards||typeof e.cards!=='object')e.cards={};
+ if(!e.profiles||typeof e.profiles!=='object')e.profiles={};return e}
+const PERM_CARDS=[['money','💰','Money','Income & expenses'],['bills','🧾','Bills & EMI','Bills, loans & due dates'],
+ ['family','👨‍👩‍👧‍👦','Family','Member cards & profiles'],['docs','📁','Documents','Aadhaar, PAN & files'],
+ ['reminders','🔔','Reminders','Reminders & alerts'],['medical','🏥','Medical','Reports & visits'],
+ ['health','❤️','Health Sync','Steps & monthly weight'],['growth','📈','Child Growth','Growth, vaccines & milestones'],
+ ['memories','📸','Photos & Memories','Family photos & albums'],['school','🎒','School','School & homework']];
+function permCardCatalog(){return[...PERM_CARDS,
+ ...(db.sections||[]).map(sec=>['custom:'+sec.id,sec.icon||'📂',sec.name,'Section records'])]}
+function permProfileForUid(uid){const p=permSettings();
+ if(p.memberMap[uid])return p.memberMap[uid];
+ const m=(typeof syncMembers!=='undefined'?syncMembers:[]).find(x=>x.uid===uid);
+ if(!m)return'';
+ const cand=[m.name,m.displayName,String(m.email||'').split('@')[0].replace(/[._-]+/g,' ')];
+ for(const c of cand){const hit=permPeople().find(n=>permKey(n)===permKey(c));if(hit)return hit}
+ return String(m.name||'').trim()}
+function permViewerName(){if(permPreviewAs)return permPreviewAs;
+ if(syncState.familyId&&syncState.role!=='master'){
+  const uid=(typeof fbUser!=='undefined'&&fbUser)?fbUser.uid:'';
+  return (uid&&permProfileForUid(uid))||syncState.userName||'Member'}
+ return permMasterName()}
+const permIsMasterViewer=()=>!permPreviewAs&&(!syncState.familyId||syncState.role==='master');
+const permCanEdit=()=>permIsMasterViewer();
+function permCardVisibleFor(card,name){if(permKey(name)===permKey(permMasterName()))return true;
+ const e=permSettings().members[permKey(name)];if(!e||!e.cards)return true;
+ return e.cards[card]!==false}
+const permCardVisible=card=>permIsMasterViewer()||permCardVisibleFor(card,permViewerName());
+function permProfileVisibleFor(profile,name){if(permKey(name)===permKey(permMasterName()))return true;
+ if(permKey(profile)===permKey(name))return true;
+ const e=permSettings().members[permKey(name)];if(!e||!e.profiles)return true;
+ return e.profiles[permKey(profile)]!==false}
+const permProfileVisible=profile=>permIsMasterViewer()||permProfileVisibleFor(profile,permViewerName());
+function permCardForKind(kind){kind=String(kind||'');
+ if(kind.startsWith('custom:'))return kind;
+ return{money:'money',bills:'bills',people:'family',docs:'docs',reminders:'reminders',
+  medical:'medical',health:'health',growth:'growth',vaccines:'growth',milestones:'growth',
+  memories:'memories',school:'school',homework:'school'}[kind]||kind}
+function permRecordVisibleFor(kind,rec,name){if(!rec)return false;
+ if(permKey(name)===permKey(permMasterName()))return true;
+ if(!permCardVisibleFor(permCardForKind(kind),name))return false;
+ if(kind==='people')return permProfileVisibleFor(rec.name,name);
+ const v=rec._vis;
+ if(v&&v.mode==='only')return false;
+ if(v&&v.mode==='selected')return (v.members||[]).some(m=>permKey(m)===permKey(name));
+ if(kind==='memories'&&rec.shared===false)return false;
+ return true}
+const permRecordVisible=(kind,rec)=>permIsMasterViewer()||permRecordVisibleFor(kind,rec,permViewerName());
+function visList(kind,list){const src=list||(String(kind).startsWith('custom:')
+ ?customList(kind.slice(7)):(db[kind]||[]));
+ if(permIsMasterViewer())return[...src];
+ return src.filter(x=>permRecordVisible(kind,x))}
+function permMasterUid(){if(typeof syncFamily!=='undefined'&&syncFamily&&syncFamily.masterUid)return syncFamily.masterUid;
+ if(syncState.role==='master'&&typeof fbUser!=='undefined'&&fbUser)return fbUser.uid;return''}
+function permAllowedUids(kind,rec){const out=new Set();const mu=permMasterUid();if(mu)out.add(mu);
+ const members=(typeof syncMembers!=='undefined'?syncMembers:[]);
+ for(const m of members){if(!m||!m.uid)continue;
+  if(m.role==='master'){out.add(m.uid);continue}
+  const profile=permProfileForUid(m.uid);if(!profile)continue;
+  if(kind==='settings'||permRecordVisibleFor(kind,rec,profile))out.add(m.uid)}
+ if(typeof fbUser!=='undefined'&&fbUser&&syncState.familyId)out.add(fbUser.uid);
+ return[...out]}
+function permSummary(name){const cat=permCardCatalog();
+ const hidden=cat.filter(c=>!permCardVisibleFor(c[0],name));
+ const profs=permPeople().filter(n=>permProfileVisibleFor(n,name)).length;
+ return{visible:cat.length-hidden.length,hidden:hidden.map(c=>c[2]),profiles:profs}}
+function permPreviewBannerHtml(){if(!permPreviewAs)return'';
+ return `<div class="permbanner">👁️ <div>Previewing as <b>${esc(permPreviewAs)}</b><small>Hidden cards, records, search &amp; alerts are not shown. Nothing is changed.</small></div><button type="button" id="permExitPreview">Exit ✕</button></div>`}
+function permSettingsBoxHtml(){const master=permCanEdit();
+ const rowsHtml=permPeople().map(n=>{const isM=permKey(n)===permKey(permMasterName()),sm=permSummary(n);
+  return `<div class="permrow"><i>${esc((n[0]||'?').toUpperCase())}</i><div><b>${esc(n)}${isM?' <span class="permpill master">MASTER</span>':' <span class="permpill">MEMBER</span>'}</b><small>${isM?'Sees all cards, all members, all records':sm.visible+' cards visible'+(sm.hidden.length?' · '+esc(sm.hidden.join(', '))+' hidden':' · nothing hidden')}</small></div></div>`}).join('');
+ return `<div class="settingsbox"><h3>🔐 Member Permissions</h3>
+ <p>${master?'Only Master can change who sees what. Hide cards, member profiles or single records from each family member.':'Your Master controls which cards and records you can see. Only Master can change permissions or delete.'}</p>
+ ${rowsHtml}
+ ${master?`<button type="button" class="primary" id="permOpen">🔐 Open Member Permissions</button>
+ <p class="hint">🛡️ With Family Sync + updated Firebase rules, hidden records are blocked on the server and never sent to that member's phone — not just hidden on screen.</p>`:''}</div>`}
+function permScreenHtml(){const people=permPeople();
+ if(!permCanEdit())return `<button type="button" class="ghost backbtn" data-go="settings">‹ Settings</button>
+  <div class="settingsbox"><h3>🔐 Member Permissions</h3><p>Only Master can change permissions.</p></div>`;
+ if(permView==='member'&&permMember){const name=permMember,sm=permSummary(name);
+  const joined=(typeof syncMembers!=='undefined'?syncMembers:[]).filter(m=>m.role!=='master');
+  return `<button type="button" class="ghost backbtn" id="permBack">‹ Member Permissions</button>
+  <div class="hero"><small>🔐 Permissions</small><b>${esc(name)} — Cards</b>
+  <span>Hidden cards also hide their records, search results and alerts.</span></div>
+  <div class="permsummary"><span>Visible<b>${sm.visible} cards</b></span><span>Hidden<b>${sm.hidden.length} cards</b></span><span>Member profiles<b>${sm.profiles} of ${people.length}</b></span></div>
+  ${joined.length?`<div class="settingsbox"><h3>📱 Joined phone account</h3>
+   <p class="hint">Link ${esc(name)} to their signed-in Google account so server protection applies to their phone.</p>
+   <label>Account for ${esc(name)}</label><select id="permMapUid"><option value="">Not linked yet</option>
+   ${joined.map(m=>`<option value="${esc(m.uid)}" ${permSettings().memberMap[m.uid]&&permKey(permSettings().memberMap[m.uid])===permKey(name)?'selected':''}>${esc(m.name||m.email||m.uid)}${m.email?' · '+esc(m.email):''}</option>`).join('')}</select></div>`:''}
+  ${permCardCatalog().map(c=>{const on=permCardVisibleFor(c[0],name);
+   return `<div class="permrow ${on?'':'off'}"><span class="permic">${c[1]}</span><div><b>${esc(c[2])}</b><small>${on?esc(c[3]):'Hidden — records, search & alerts hidden'}</small></div>
+   <button type="button" class="permswitch ${on?'on':''}" data-perm-card="${esc(c[0])}" aria-label="${on?'Hide':'Show'} ${esc(c[2])} for ${esc(name)}" aria-pressed="${on}"><i></i></button></div>`}).join('')}
+  <button type="button" class="primary" id="permPreviewBtn">👁️ Preview as ${esc(name)}</button>
+  <p class="hint">Changes save immediately and sync to family phones. Existing records stay safe — nothing is deleted.</p>`}
+ if(permView==='matrix'){const cols=people;
+  return `<button type="button" class="ghost backbtn" id="permBack">‹ Member Permissions</button>
+  <div class="hero"><small>🔐 Permissions</small><b>Who sees whose card?</b>
+  <span>Row = person looking. Column = member profile card. Tap a cell to allow or hide.</span></div>
+  <div class="permmatrixwrap"><table class="permmatrix"><tr><th></th>${cols.map(n=>`<th>${esc(n.split(' ')[0])}</th>`).join('')}</tr>
+  ${people.map(row=>{const isM=permKey(row)===permKey(permMasterName());
+   return `<tr><td class="rowh">${isM?'👑 ':''}${esc(row)}</td>${cols.map(col=>{
+    if(isM||permKey(row)===permKey(col))return `<td class="self">★</td>`;
+    const on=permProfileVisibleFor(col,row);
+    return `<td><button type="button" class="permcell ${on?'yes':'no'}" data-perm-profile="${esc(row)}|${esc(col)}" aria-label="${on?'Hide':'Show'} ${esc(col)} card for ${esc(row)}">${on?'✓':'✕'}</button></td>`}).join('')}</tr>`}).join('')}
+  </table></div><p class="hint">✓ can see · ✕ hidden · ★ own card / Master sees all. Hiding a profile also hides that member from Family list and member detail for that person.</p>`}
+ return `<button type="button" class="ghost backbtn" data-go="settings">‹ Settings</button>
+ <div class="hero"><small>🔐 Settings</small><b>Member Permissions</b>
+ <span>Only Master can change who sees what. Tap a member to set their cards.</span></div>
+ ${people.map(n=>{const isM=permKey(n)===permKey(permMasterName()),sm=permSummary(n);
+  return `<button type="button" class="permrow permbtn" ${isM?'disabled':`data-perm-member="${esc(n)}"`}><i>${esc((n[0]||'?').toUpperCase())}</i>
+  <div><b>${esc(n)}${isM?' <span class="permpill master">MASTER</span>':' <span class="permpill">MEMBER</span>'}</b>
+  <small>${isM?'Sees all cards, all members, all records':sm.visible+' cards visible'+(sm.hidden.length?' · '+esc(sm.hidden.join(', '))+' hidden':'')}</small></div><em>${isM?'★':'›'}</em></button>`}).join('')}
+ <button type="button" class="ghost" id="permMatrixBtn">👨‍👩‍👧 Who sees whose member card?</button>
+ <div class="settingsbox"><h3>👁️ Preview as a member</h3>
+ <p class="hint">See exactly their Home, cards, search and alerts. Preview changes nothing.</p>
+ ${people.filter(n=>permKey(n)!==permKey(permMasterName())).map(n=>
+  `<button type="button" class="ghost" data-perm-preview="${esc(n)}">👁️ Preview as ${esc(n)}</button>`).join('')}
+ <p class="hint">🛡️ Server protection needs Family Sync, each member linked to their joined account (open the member above), and the updated Firebase rules published. Until rules are published, hiding works in the app but old app versions could still receive synced records.</p></div>`}
+function permSaveAndSync(){permSettings().updatedAt=Date.now();save();render()}
+function bindPermissions(){
+ const open=document.getElementById('permOpen');
+ if(open)open.onclick=()=>{permView='list';screen='permissions';render();scrollTo(0,0)};
+ const back=document.getElementById('permBack');
+ if(back)back.onclick=()=>{permView='list';permMember='';render();scrollTo(0,0)};
+ const mx=document.getElementById('permMatrixBtn');
+ if(mx)mx.onclick=()=>{permView='matrix';render();scrollTo(0,0)};
+ document.querySelectorAll('[data-perm-member]').forEach(b=>b.onclick=()=>{
+  permMember=b.dataset.permMember;permView='member';render();scrollTo(0,0)});
+ document.querySelectorAll('[data-perm-card]').forEach(b=>b.onclick=()=>{
+  if(!permCanEdit())return;const e=permEntry(permMember),card=b.dataset.permCard;
+  e.cards[card]=!permCardVisibleFor(card,permMember);permSaveAndSync();
+  toast((e.cards[card]?'Shown to ':'Hidden from ')+permMember+' ✓')});
+ document.querySelectorAll('[data-perm-profile]').forEach(b=>b.onclick=()=>{
+  if(!permCanEdit())return;const[row,col]=b.dataset.permProfile.split('|');
+  const e=permEntry(row);e.profiles[permKey(col)]=!permProfileVisibleFor(col,row);
+  permSaveAndSync();toast('Member visibility saved ✓')});
+ const mapSel=document.getElementById('permMapUid');
+ if(mapSel)mapSel.onchange=()=>{if(!permCanEdit())return;const p=permSettings();
+  for(const uid of Object.keys(p.memberMap))if(permKey(p.memberMap[uid])===permKey(permMember))delete p.memberMap[uid];
+  if(mapSel.value)p.memberMap[mapSel.value]=permMember;
+  permSaveAndSync();toast(mapSel.value?permMember+' linked to phone account ✓':'Account link removed')};
+ const startPreview=name=>{permPreviewAs=name;screen='home';render();scrollTo(0,0);
+  toast('👁️ Previewing as '+name)};
+ const pv=document.getElementById('permPreviewBtn');
+ if(pv)pv.onclick=()=>startPreview(permMember);
+ document.querySelectorAll('[data-perm-preview]').forEach(b=>b.onclick=()=>startPreview(b.dataset.permPreview));
+ const exit=document.getElementById('permExitPreview');
+ if(exit)exit.onclick=()=>{permPreviewAs='';screen='permissions';permView='list';render();scrollTo(0,0);
+  toast('Preview ended — Master view ✓')};
+}
+function permVisFormHtml(kind,editing){if(kind==='people')return'';
+ const v=(editing&&editing._vis)||(kind==='memories'&&editing&&editing.shared===false?{mode:'only',members:[]}:{mode:'family',members:[]});
+ if(!permCanEdit())return v.mode==='family'?'':
+  `<p class="hint">🔐 Visibility set by Master: ${v.mode==='only'?'Only Master':'Selected members'}. Only Master can change it.</p>`;
+ const others=permPeople().filter(n=>permKey(n)!==permKey(permMasterName()));
+ return `<div class="visbox"><label>🔐 Who can see this record?</label>
+ <select id="fVisMode">
+  <option value="family" ${v.mode==='family'?'selected':''}>👨‍👩‍👧‍👦 Whole family (default)</option>
+  <option value="selected" ${v.mode==='selected'?'selected':''}>👥 Selected members only</option>
+  <option value="only" ${v.mode==='only'?'selected':''}>🔒 Only me (Master)</option></select>
+ <div id="fVisMembers" ${v.mode==='selected'?'':'hidden'}>
+  <p class="hint">Tick who can see it. Master always sees everything.</p>
+  <div class="mempeople">${others.map(n=>`<label><input type="checkbox" name="fVisChk" value="${esc(n)}" ${(v.members||[]).some(m=>permKey(m)===permKey(n))?'checked':''}> ${esc(n)}</label>`).join('')||'<span class="hint">No other members yet</span>'}</div></div>
+ <p class="hint">Works inside a visible card. If a member's card is hidden, they cannot see this record either.</p></div>`}
+function permReadVisForm(){const sel=document.getElementById('fVisMode');if(!sel)return null;
+ const mode=sel.value;
+ const members=[...document.querySelectorAll('input[name="fVisChk"]:checked')].map(x=>x.value);
+ return mode==='family'?{mode:'family',members:[]}:{mode,members}}
+function permApplyVis(kind,rec,vis){if(!rec||!vis)return;
+ if(vis.mode==='family')delete rec._vis;else rec._vis={mode:vis.mode,members:vis.members||[]};
+ if(kind==='memories')rec.shared=vis.mode!=='only'}
+function permInstallVisSave(kind,editing){const sel=document.getElementById('fVisMode');
+ if(sel)sel.onchange=()=>{const box=document.getElementById('fVisMembers');
+  if(box)box.hidden=sel.value!=='selected'};
+ if(!permCanEdit()||kind==='people')return;
+ const btn=document.getElementById('fSave');if(!btn||btn.dataset.visWrapped)return;
+ btn.dataset.visWrapped='1';const orig=btn.onclick;
+ btn.onclick=ev=>{const vis=permReadVisForm();
+  const before=new Set(listForKind(kind).map(x=>x&&x.id));
+  const r=orig?orig.call(btn,ev):undefined;
+  let tries=0;const iv=setInterval(()=>{tries++;
+   const fresh=listForKind(kind).filter(x=>x&&!before.has(x.id));
+   const targets=editing?[editing]:fresh;
+   const sheet=document.getElementById('sheet');
+   if(targets.length&&(editing?sheet.hidden:true)){
+    targets.forEach(rec=>permApplyVis(kind,rec,vis));save();
+    if(sheet.hidden)render();clearInterval(iv)}
+   else if(tries>240)clearInterval(iv)},500);
+  return r}}
+window.FamilyOnePermissions={permCardVisible,permProfileVisible,permRecordVisible,visList,
+ permViewerName,permIsMasterViewer,permAllowedUids,permSummary,permPeople,
+ getPreview:()=>permPreviewAs,_setPreviewForTest:n=>{permPreviewAs=n||''}};
+
 const stableStringify=v=>{if(v===null||typeof v!=='object')return JSON.stringify(v);
  if(Array.isArray(v))return '['+v.map(stableStringify).join(',')+']';
  return '{'+Object.keys(v).sort().filter(k=>v[k]!==undefined)
@@ -503,11 +725,31 @@ function startSyncListeners(){
    stopSyncListeners();syncState.familyId='';syncState.role='';syncState.pending=false;
    saveSyncState();syncMembers=[];toast('Removed from family sync by master admin');render();return}
   syncMembersSeen=true;
-  if(screen==='settings')render();
+  if(syncState.role==='master')scheduleSyncUpload(); // v48: restamp allowedUids for joined members
+  if(screen==='settings'||screen==='permissions')render();
  },e=>syncWriteError(e,'read members')));
- syncUnsubs.push(f.fsM.onSnapshot(f.fsM.collection(f.fs,'families',fid,'records'),snap=>{
+ const recordsRef=syncState.role==='master'
+  ?f.fsM.collection(f.fs,'families',fid,'records')
+  :f.fsM.query(f.fsM.collection(f.fs,'families',fid,'records'),
+    f.fsM.where('allowedUids','array-contains',fbUser.uid));
+ syncUnsubs.push(f.fsM.onSnapshot(recordsRef,snap=>{
   const docs=snap.docs.map(d=>({id:d.id,...d.data()}));
   applyRemoteDocs(docs);
+  // v48: a record that disappears from a member's allowed query was hidden
+  // by Master (or deleted) — remove the stale local copy, never keep it.
+  if(syncState.role!=='master'&&!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites){
+   const present=new Set(docs.map(d=>d.id));let removed=false;
+   for(const key of Object.keys(syncMeta.hashes)){
+    if(present.has(key)||syncMeta.cols[key]==='settings')continue;
+    const col=syncMeta.cols[key],rid=syncMeta.data[key]&&syncMeta.data[key].id;
+    if(col==='sections')db.sections=db.sections.filter(x=>x.id!==rid);
+    else if(col==='custom'){const sid=syncMeta.data[key]&&syncMeta.data[key].sectionId;
+     if(Array.isArray(db.custom[sid]))db.custom[sid]=db.custom[sid].filter(x=>x.id!==rid)}
+    else if(Array.isArray(db[col]))db[col]=db[col].filter(x=>x.id!==rid);
+    delete syncMeta.hashes[key];delete syncMeta.data[key];delete syncMeta.allowed[key];
+    removed=true}
+   if(removed){saveSyncMeta();saveLocal();
+    if(document.getElementById('sheet').hidden)render()}}
   syncState.pending=snap.metadata.hasPendingWrites||syncState.pending&&syncBusy;
   if(!snap.metadata.hasPendingWrites)syncState.lastSyncedAt=Date.now();
   saveSyncState();
@@ -517,15 +759,25 @@ function startSyncListeners(){
  },e=>syncWriteError(e,'sync records')));
 }
 function localSyncRecords(){
- const out={};
+ const out={},isMaster=syncState.role==='master';
+ const allowedFor=(key,kind,rec)=>{ // members preserve server access list; only Master recomputes it
+  if(!isMaster&&Array.isArray(syncMeta.allowed[key])&&syncMeta.allowed[key].length)
+   return[...syncMeta.allowed[key]];
+  return permAllowedUids(kind,rec)};
  for(const col of SYNC_COLLECTIONS){if(col==='sections'||col==='custom')continue;
   for(const item of db[col]||[])
-   if(item&&item.id)out[col+'_'+item.id]={collection:col,data:clone(item)}}
- for(const sec of db.sections||[])if(sec&&sec.id)
-  out['sections_'+sec.id]={collection:'sections',data:clone(sec)};
+   if(item&&item.id){const key=col+'_'+item.id;
+    out[key]={collection:col,data:clone(item),allowedUids:allowedFor(key,col,item)}}}
+ for(const sec of db.sections||[])if(sec&&sec.id){const key='sections_'+sec.id;
+  out[key]={collection:'sections',data:clone(sec),
+   allowedUids:allowedFor(key,'custom:'+sec.id,{id:sec.id,name:sec.name})}}
  for(const sec of db.sections||[])for(const item of db.custom[sec.id]||[])
-  if(item&&item.id)out['custom_'+item.id]={collection:'custom',data:{...clone(item),sectionId:sec.id}};
- out['settings_family']={collection:'settings',data:{familyName:db.settings.familyName||''}};
+  if(item&&item.id){const key='custom_'+item.id;
+   out[key]={collection:'custom',data:{...clone(item),sectionId:sec.id},
+    allowedUids:allowedFor(key,'custom:'+sec.id,item)}}
+ out['settings_family']={collection:'settings',
+  data:{familyName:db.settings.familyName||'',permissions:clone(permSettings())},
+  allowedUids:allowedFor('settings_family','settings',{})};
  return out}
 function applyRemoteDocs(docs){
  let changed=false;
@@ -551,11 +803,15 @@ function applyRemoteDocs(docs){
     delete syncMeta.data[key];syncMeta.cols[key]=r.collection}
    continue}
   if(!r.data||typeof r.data!=='object')continue;
-  const hash=syncHash(r.data);
+  const hash=syncHash({data:r.data,allowedUids:r.allowedUids||[]});
+  if(Array.isArray(r.allowedUids))syncMeta.allowed[key]=[...r.allowedUids];
   if(r.collection==='settings'){
    if(hash!==syncMeta.hashes[key]&&(syncJoinMerge||stamp>(syncMeta.stamps[key]||0))){
     if(db.settings.familyName!==(r.data.familyName||'')){
      db.settings.familyName=r.data.familyName||'';changed=true}
+    if(r.data.permissions&&typeof r.data.permissions==='object'&&
+     syncHash(db.settings.permissions||{})!==syncHash(r.data.permissions)){
+     db.settings.permissions=clone(r.data.permissions);changed=true}
     syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
     syncMeta.data[key]=clone(r.data);syncMeta.cols[key]='settings'}
    continue}
@@ -581,7 +837,7 @@ function applyRemoteDocs(docs){
     syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
     syncMeta.data[key]=clone(r.data);syncMeta.cols[key]=r.collection}
   }else{
-   const localHash=syncHash(list[idx]);
+   const localHash=syncHash({data:list[idx],allowedUids:syncMeta.allowed[key]||r.allowedUids||[]});
    if(localHash===hash){
     syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
     syncMeta.data[key]=clone(r.data);syncMeta.cols[key]=r.collection}
@@ -604,7 +860,7 @@ async function uploadLocalChanges(force){
   const local=localSyncRecords(),now=Date.now(),writes=[];
   for(const [key,rec] of Object.entries(local)){
    if(rec.collection==='settings'&&syncState.role!=='master')continue;
-   const hash=syncHash(rec.data);
+   const hash=syncHash({data:rec.data,allowedUids:rec.allowedUids||[]});
    if(force||hash!==syncMeta.hashes[key]){
     const stamp=Math.max(now,(syncMeta.stamps[key]||0)+1);
     writes.push({key,rec,hash,stamp,deleted:false})}}
@@ -615,7 +871,8 @@ async function uploadLocalChanges(force){
    const col=syncMeta.cols[key];
    if(!SYNC_COLLECTIONS.includes(col))continue;
    if(syncState.role==='master'){
-    writes.push({key,rec:{collection:col,data:syncMeta.data[key]||{}},
+    writes.push({key,rec:{collection:col,data:syncMeta.data[key]||{},
+      allowedUids:syncMeta.allowed[key]||[fbUser.uid]},
      hash:null,stamp:Math.max(now,(syncMeta.stamps[key]||0)+1),deleted:true})}
    else if(syncMeta.data[key]&&syncMeta.data[key].id){
     // Non-master deletion is blocked: put the record back.
@@ -634,12 +891,13 @@ async function uploadLocalChanges(force){
     for(const w of writes.slice(i,i+400))
      batch.set(fb.fsM.doc(fb.fs,'families',syncState.familyId,'records',w.key),
       {collection:w.rec.collection,data:w.rec.data,updatedAt:w.stamp,
-       updatedBy:fbUser.uid,deleted:w.deleted});
+       updatedBy:fbUser.uid,deleted:w.deleted,allowedUids:w.rec.allowedUids||[fbUser.uid]});
     await batch.commit()}
    for(const w of writes){
     syncMeta.stamps[w.key]=w.stamp;syncMeta.cols[w.key]=w.rec.collection;
-    if(w.deleted){delete syncMeta.hashes[w.key];delete syncMeta.data[w.key]}
-    else{syncMeta.hashes[w.key]=w.hash;syncMeta.data[w.key]=clone(w.rec.data)}}
+    if(w.deleted){delete syncMeta.hashes[w.key];delete syncMeta.data[w.key];delete syncMeta.allowed[w.key]}
+    else{syncMeta.hashes[w.key]=w.hash;syncMeta.data[w.key]=clone(w.rec.data);
+     syncMeta.allowed[w.key]=[...(w.rec.allowedUids||[])]}}
    saveSyncMeta()}
   syncState.pending=false;syncState.lastSyncedAt=Date.now();saveSyncState();
   setSyncStatus('');
@@ -727,11 +985,11 @@ const schoolSub=m=>[m.child?'👤 '+m.child:'',m.school,m.className?'Class '+m.c
  m.examDate?'📝 Exam '+fmtDate(m.examDate):'',m.teacherName?'Teacher: '+m.teacherName:'',
  m.teacherPhone?'📞 '+m.teacherPhone:'',m.fileName?'📎 '+m.fileName:(docLink(m)?'📎 Attachment saved':''),m.note||''].filter(Boolean).join(' · ');
 const schoolAlerts=()=>{const out=[];
- db.school.forEach(m=>{const f=daysTo(m.feeDueDate),e=daysTo(m.examDate);
+ visList('school').forEach(m=>{const f=daysTo(m.feeDueDate),e=daysTo(m.examDate);
   if(f!==null&&f<=7)out.push({m,n:f,label:(f<0?'⚠️ Fee was due ':'💰 Fee due ')+(f===0?'today':f>0?'in '+f+' day'+(f>1?'s':''):'')+' · '+fmtDate(m.feeDueDate)+(+m.feeAmount?' · '+fmt(m.feeAmount):'')});
   if(e!==null&&e<=7)out.push({m,n:e,label:(e<0?'📝 Exam was ':'📝 Exam ')+(e===0?'today':e>0?'in '+e+' day'+(e>1?'s':''):'')+' · '+fmtDate(m.examDate)})});
  return out.sort((a,b)=>a.n-b.n)};
-const hwPending=()=>db.homework.filter(h=>!h.done);
+const hwPending=()=>visList('homework').filter(h=>!h.done);
 const hwToday=()=>hwPending().filter(h=>(h.dueDate||h.date||'')<=localToday());
 const hwSub=h=>[h.child?'👤 '+h.child:'',h.subject,h.date?fmtDate(h.date):'',
  h.dueDate&&h.dueDate!==h.date?'Due '+fmtDate(h.dueDate):'',h.repeat&&h.repeat!=='once'?'repeats '+h.repeat:'',
@@ -761,7 +1019,7 @@ const reminderWhen=r=>{
  }
  return d;
 };
-const upcomingReminders=()=>db.reminders.filter(r=>r&&!r.done)
+const upcomingReminders=()=>visList('reminders').filter(r=>r&&!r.done)
  .map(r=>({r,at:reminderWhen(r)}))
  .sort((a,b)=>{
   if(a.at&&b.at)return a.at-b.at;
@@ -774,20 +1032,20 @@ const slideDayLabel=iso=>{const n=daysTo(iso);if(n===null)return'';
  return n<0?'overdue '+Math.abs(n)+' day'+(Math.abs(n)>1?'s':''):n===0?'today':n===1?'tomorrow':'in '+n+' days'};
 function homeSlides(){
  const out=[],push=(kind,id,icon,label,title,sub,at,scr,openKind)=>out.push({kind,id,icon,label,title,sub,at:at?+at:Infinity,screen:scr,openKind:openKind||kind});
- db.medical.forEach(m=>{const v=nextVisitInfo(m);if(v&&v.n<=7)
+ visList('medical').forEach(m=>{const v=nextVisitInfo(m);if(v&&v.n<=7)
   push('medical',m.id,'🏥','MEDICAL NEXT VISIT',medTitle(m),
    [medMember(m),v.label.replace(/^🏥\s*/,''),slideDayLabel(m.nextVisit)].filter(Boolean).join(' · '),
    new Date(m.nextVisit+'T09:00:00'),'medical')});
- db.bills.filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=billRemindDays(b)).forEach(b=>{const due=billNextDue(b),din=billDueIn(b);
+ visList('bills').filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=billRemindDays(b)).forEach(b=>{const due=billNextDue(b),din=billDueIn(b);
   push('bills',b.id,'🧾','BILL DUE',b.name,
    [billAmtText(b),'due '+due.toLocaleDateString('en-IN',{day:'numeric',month:'short'}),din===0?'today':din===1?'tomorrow':din>1?'in '+din+' days':'overdue '+Math.abs(din)+' day'+(Math.abs(din)>1?'s':'')].join(' · '),
    due,'money','bills')});
  upcomingReminders().forEach(({r,at})=>
   push('reminders',r.id,'🔔','REMINDER',r.name||'Reminder',reminderSlideSub(r,at),at,'reminders'));
- db.docs.forEach(d=>{const e=expiryInfo(d);if(e&&e.n<=30)
+ visList('docs').forEach(d=>{const e=expiryInfo(d);if(e&&e.n<=30)
   push('docs',d.id,'📁','DOCUMENT EXPIRY',d.name,[docOwner(d),e.label.replace(/^[⚠️⏳]\s*/,''),slideDayLabel(d.expiryDate)].filter(Boolean).join(' · '),
    new Date(d.expiryDate+'T09:00:00'),'docs')});
- (db.sections||[]).forEach(sec=>customList(sec.id).forEach(x=>{const e=expiryInfo(x);if(e&&e.n<=30)
+ (db.sections||[]).forEach(sec=>visList('custom:'+sec.id).forEach(x=>{const e=expiryInfo(x);if(e&&e.n<=30)
   push('custom:'+sec.id,x.id,sec.icon||'📂',sec.name.toUpperCase()+' EXPIRY',x.name,
    [x.owner,e.label.replace(/^[⚠️⏳]\s*/,''),slideDayLabel(x.expiryDate)].filter(Boolean).join(' · '),
    new Date(x.expiryDate+'T09:00:00'),'custom','custom:'+sec.id)}));
@@ -798,7 +1056,7 @@ function homeSlides(){
   (h.subject?h.subject+' — ':'')+(h.task||h.name||'Homework'),
   [h.child,slideDayLabel(h.dueDate||h.date)||'today'].filter(Boolean).join(' · '),
   new Date((h.dueDate||h.date||localToday())+'T09:00:00'),'school','homework'));
- (db.vaccines||[]).filter(v=>v&&!v.done&&v.dueDate&&daysTo(v.dueDate)!==null&&daysTo(v.dueDate)<=7).forEach(v=>
+ visList('vaccines').filter(v=>v&&!v.done&&v.dueDate&&daysTo(v.dueDate)!==null&&daysTo(v.dueDate)<=7).forEach(v=>
   push('vaccines',v.id,'💉','VACCINE DUE',v.name,[v.child,'due '+fmtDate(v.dueDate),slideDayLabel(v.dueDate)].filter(Boolean).join(' · '),
    new Date(v.dueDate+'T09:00:00'),'growth','vaccines'));
  const pri={medical:0,vaccines:1,bills:2,homework:3,school:4,docs:5,reminders:6};
@@ -938,7 +1196,7 @@ function billPaid(b){const rep=billRepeat(b);
 const billDueText=b=>{const rep=billRepeat(b),due=billNextDue(b).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
  return rep==='monthly'?'due day '+Math.min(31,Math.max(1,+b.dueDay||1))+' · next '+due
   :rep==='yearly'?'every year · next '+due:'due '+due};
-const billsDue7=()=>db.bills.filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=7);
+const billsDue7=()=>visList('bills').filter(b=>!(billRepeat(b)==='once'&&billPaid(b))&&billDueIn(b)<=7);
 // v41: a Bill is a loan EMI if its category/name says loan/EMI. Synced loan
 // bills (Tata/Axis/SBI/Indian Bank) must appear in the EMI tab too.
 const isLoanBill=b=>/loan|\bemi\b/i.test(String((b&&b.category)||'')+' '+String((b&&b.name)||''));
@@ -979,7 +1237,7 @@ function isChildPerson(person){
  if(words.some(w=>CHILD_RELATIONS.includes(w)))return true;
  if(!rel&&isKnownChildName(person.name))return true;
  return false}
-const childMemberNames=()=>[...new Set(db.people.filter(isChildPerson).map(p=>String(p.name||'').trim()).filter(Boolean))];
+const childMemberNames=()=>[...new Set(visList('people').filter(isChildPerson).map(p=>String(p.name||'').trim()).filter(Boolean))];
 const childSelect=(id,current)=>{const opts=childMemberNames();
  if(current&&isKnownChildName(current)&&!opts.some(o=>normName(o)===normName(current)))opts.push(current);
  const selected=opts.find(o=>normName(o)===normName(current))||'';
@@ -998,18 +1256,18 @@ function textMatchesPerson(person,...texts){
 function relatedFor(person){
  const byField=(list,fields)=>list.filter(x=>fields.some(f=>personMatches(person,x[f])));
  return{
-  docs:byField(db.docs,['owner','member']),
-  medical:byField(db.medical,['member','owner']),
-  school:byField(db.school,['child','member']),
-  homework:byField(db.homework,['child','member']),
-  reminders:byField(db.reminders,['assignee','member']),
-  growth:byField(db.growth||[],['child','member']),
-  vaccines:byField(db.vaccines||[],['child','member']),
-  milestones:byField(db.milestones||[],['child','member']),
-  memories:(db.memories||[]).filter(m=>memPeople(m).some(x=>personMatches(person,x))),
-  bills:db.bills.filter(b=>personMatches(person,b.owner)||personMatches(person,b.member)||textMatchesPerson(person,b.name,b.category)),
-  money:db.money.filter(m=>personMatches(person,m.owner)||personMatches(person,m.member)||personMatches(person,m.person)||textMatchesPerson(person,m.name,m.category)),
-  custom:(db.sections||[]).map(sec=>({sec,records:customList(sec.id)
+  docs:byField(visList('docs'),['owner','member']),
+  medical:byField(visList('medical'),['member','owner']),
+  school:byField(visList('school'),['child','member']),
+  homework:byField(visList('homework'),['child','member']),
+  reminders:byField(visList('reminders'),['assignee','member']),
+  growth:byField(visList('growth'),['child','member']),
+  vaccines:byField(visList('vaccines'),['child','member']),
+  milestones:byField(visList('milestones'),['child','member']),
+  memories:visList('memories').filter(m=>memPeople(m).some(x=>personMatches(person,x))),
+  bills:visList('bills').filter(b=>personMatches(person,b.owner)||personMatches(person,b.member)||textMatchesPerson(person,b.name,b.category)),
+  money:visList('money').filter(m=>personMatches(person,m.owner)||personMatches(person,m.member)||personMatches(person,m.person)||textMatchesPerson(person,m.name,m.category)),
+  custom:(db.sections||[]).map(sec=>({sec,records:visList('custom:'+sec.id)
    .filter(x=>personMatches(person,x.owner)||personMatches(person,x.member))}))
    .filter(g=>g.records.length)}}
 const backupHomeText=()=>{if(driveState.pendingSync)return['☁️ Backup pending','Tap to back up now — your latest changes are not in Drive yet'];
@@ -1077,7 +1335,7 @@ const healthSettings=()=>{if(!db.settings.healthSync||typeof db.settings.healthS
  for(const m of Object.keys(HEALTH_METRICS))if(typeof hs.toggles[m]!=='boolean')hs.toggles[m]=true;
  if(!hs.member)hs.member='Seenu';return hs};
 const healthMember=()=>healthSettings().member||'Seenu';
-const healthEntries=(member)=> (db.health||[]).filter(x=>x&&HEALTH_METRICS[x.metric]&&(!member||canonKey(x.member||'Seenu')===canonKey(member)));
+const healthEntries=(member)=> visList('health').filter(x=>x&&HEALTH_METRICS[x.metric]&&(!member||canonKey(x.member||'Seenu')===canonKey(member)));
 const healthKey=x=>canonKey(x.member||'Seenu')+'|'+x.date+'|'+x.metric;
 function healthFor(member,date,metric){const list=healthEntries(member).filter(x=>x.date===date&&x.metric===metric);
  if(!list.length)return null;
@@ -1208,7 +1466,7 @@ function growthProfile(name){const person=(db.people||[]).find(p=>personMatches(
  if(!sex&&person){const rel=normName(person.relation);
   if(/\b(son|boy)\b/.test(rel))sex='boy';else if(/\b(daughter|girl)\b/.test(rel))sex='girl'}
  return{name,dob:saved.dob||(person&&person.dob)||'',sex,person}}
-const growthEntries=name=>(db.growth||[]).filter(x=>x&&canonKey(x.child||'')===canonKey(name))
+const growthEntries=name=>visList('growth').filter(x=>x&&canonKey(x.child||'')===canonKey(name))
  .sort((a,b)=>String(a.date).localeCompare(String(b.date)));
 const growthAgeMonths=(dob,date)=>{if(!dob||!date)return null;
  const d=(new Date(date+'T00:00:00')-new Date(dob+'T00:00:00'))/864e5;
@@ -1283,7 +1541,7 @@ const MILESTONE_TEMPLATE=[[2,'2 months',['Smiles when you talk/smile','Makes coo
 [48,'4 years',['Tells stories','Hops / stands on one foot','Draws a person']],
 [60,'5 years',['Counts to 10','Writes some letters','Dresses with little help']],
 [72,'6+ years',['Reads simple words','Rides cycle / skips','Follows school routine']]];
-const growthCheckList=(kind,name)=>(db[kind]||[]).filter(x=>x&&canonKey(x.child||'')===canonKey(name));
+const growthCheckList=(kind,name)=>visList(kind).filter(x=>x&&canonKey(x.child||'')===canonKey(name));
 function growthSetupChecklist(kind,name){const prof=growthProfile(name);
  const addMonths=(dob,m)=>{if(!dob)return'';const d=new Date(dob+'T00:00:00');
   d.setDate(d.getDate()+Math.round(m*30.4375));return isoOf(d)};
@@ -1427,7 +1685,7 @@ function bindGrowth(){const go=()=>{screen='growth';render();scrollTo(0,0)};
 // NEVER deletes the Drive original. No sample memories are seeded.
 let memMode='timeline',memPerson='All',memAlbum='All',memYear='All',memQ='',memCurrentIds=[];
 const MEM_ALBUMS=['Family','Birthdays','Trips','Festivals & Temple','School & Park','Baby Growth','Events','Other'];
-const memVisible=m=>!!m&&(canDelete()||m.shared!==false);
+const memVisible=m=>!!m&&permRecordVisible('memories',m);
 const memAll=()=>[...(db.memories||[])].filter(memVisible)
  .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||(+b.createdAt||0)-(+a.createdAt||0));
 const memCaption=m=>String(m.caption||m.name||'Memory');
@@ -1626,33 +1884,52 @@ async function memMakeThumb(file){
  }catch(e){return{thumb:'',thumbW:0,thumbH:0}}}
 window.FamilyOneMemories={memAll,memFiltered,memOnThisDay,memThumbSrc,openMemory};
 
-const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['health','❤️','Health Sync'],['growth','📈','Child Growth'],['memories','📸','Photos & Memories'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
-const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
-const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
+const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['health','❤️','Health Sync'],['growth','📈','Child Growth'],['memories','📸','Photos & Memories'],['school','🎒','School'],['settings','⚙️','Settings'],['permissions','🔐','Member Permissions'],['member','👤','Family member'],['trash','🗑️','Trash']];
+const totals=(list=visList('money'))=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
+const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(visList('money').filter(m=>String(m.date||'').slice(0,7)===ym))};
 // v42 Design C: selected month for Money card (default current month, local/IST on phone)
 const selMonth=()=>/^(\d{4})-(\d{2})$/.test(moneyMonth||'')?moneyMonth:localToday().slice(0,7);
 const shiftMonth=(ym,n)=>{const[y,m]=ym.split('-').map(Number);const d=new Date(y,m-1+n,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
 const monthLabel=ym=>new Date(ym+'-15T00:00:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'});
-const monthTotalsFor=ym=>totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym));
+const monthTotalsFor=ym=>totals(visList('money').filter(m=>String(m.date||'').slice(0,7)===ym));
 const actBtns=(kind,id)=>`<span class="rowactions"><button type="button" class="smallbtn acticon" data-edit-kind="${kind}" data-edit-id="${esc(id)}" aria-label="Edit" title="Edit">✏️</button>${canDelete()?`<button type="button" class="smallbtn acticon danger" data-del-kind="${kind}" data-del-id="${esc(id)}" aria-label="Delete" title="Delete">🗑️</button>`:''}</span>`;
 let toastTimer=null;function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2600)}
 function rows(list,fn,empty){return list.length?list.map(fn).join(''):`<div class="row empty">${empty||'Nothing yet — tap Add above'}</div>`}
+function permNavHtml(){return `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
+   ${permCardVisible('money')||permCardVisible('bills')?`<button data-go="money" class="${screen==='money'?'on':''}">💰<span>Money</span></button>`:''}
+   <button class="plus" id="quickAdd" aria-label="Add">+</button>
+   ${permCardVisible('reminders')?`<button data-go="reminders" class="${screen==='reminders'?'on':''}">🔔<span>Remind</span></button>`:''}
+   ${permCardVisible('family')?`<button data-go="family" class="${screen==='family'?'on':''}">👨‍👩‍👧<span>Family</span></button>`:''}`}
 function render(){
  document.getElementById('subtitle').textContent=screen==='custom'?(sectionById(selectedSectionId)?.name||'Section'):(screens.find(s=>s[0]===screen)||['','','Home'])[2];
  const t=totals(),app=document.getElementById('app');let h='';
+ const permScreenCard={money:null,family:'family',docs:'docs',reminders:'reminders',medical:'medical',
+  health:'health',growth:'growth',memories:'memories',school:'school'}[screen];
+ const permLocked=(screen==='money'&&!permCardVisible('money')&&!permCardVisible('bills'))||
+  (screen==='custom'&&!permCardVisible('custom:'+selectedSectionId))||
+  (screen==='member'&&!permCardVisible('family'))||
+  (screen==='trash'&&!permIsMasterViewer())||
+  (permScreenCard&&!permCardVisible(permScreenCard));
+ if(permLocked){app.innerHTML=permPreviewBannerHtml()+
+  `<div class="memempty"><span>🔒</span><b>This card is hidden</b>
+   <p>Master has hidden this card for ${esc(permViewerName())}. Its records, search and alerts are not shown.</p>
+   <button type="button" class="primary" data-go="home">‹ Back to Home</button></div>`;
+  document.getElementById('nav').innerHTML=permNavHtml();
+  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{screen=b.dataset.go;render();scrollTo(0,0)});
+  bindPermissions();bindReminderSlides();return}
  if(screen==='home'){
-  const emi=db.money.filter(m=>m.emi),emiTotal=emi.reduce((a,m)=>a+ +m.amount,0);
-  const expiring=db.docs.map(d=>({d,e:expiryInfo(d)})).filter(x=>x.e&&x.e.n<=30).sort((a,b)=>a.e.n-b.e.n);
+  const emi=visList('money').filter(m=>m.emi),emiTotal=emi.reduce((a,m)=>a+ +m.amount,0);
+  const expiring=visList('docs').map(d=>({d,e:expiryInfo(d)})).filter(x=>x.e&&x.e.n<=30).sort((a,b)=>a.e.n-b.e.n);
   const due7=billsDue7(),due7Total=due7.reduce((a,b)=>a+ +b.amount,0),bk=backupHomeText();
-  const visits=db.medical.map(m=>({m,v:nextVisitInfo(m)})).filter(x=>x.v&&x.v.n<=7).sort((a,b)=>a.v.n-b.v.n);
+  const visits=visList('medical').map(m=>({m,v:nextVisitInfo(m)})).filter(x=>x.v&&x.v.n<=7).sort((a,b)=>a.v.n-b.v.n);
   const sAlerts=schoolAlerts(),hwT=hwToday();
   const remSlides=homeSlides(),nextRem=upcomingReminders()[0]?.r;
-  const card=(go,icon,title,line1,line2)=>`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
+  const card=(go,icon,title,line1,line2)=>(go!=='settings'&&!permCardVisible(go))?'':`<button class="card" data-go="${go}"><span class="cardicon">${icon}</span><b>${title}</b><small>${line1}</small><small>${line2}</small><em>Open ›</em></button>`;
   const mt=monthTotals();
   const steps=[[!!db.settings.familyName,'Set your family name','settings'],[db.people.length>0,'Add family members','family'],
    [db.docs.length>0,'Add your first document (Aadhaar, PAN…)','docs'],[driveState.connected,'Connect Google Drive backup','settings']];
-  const showGuide=!db.settings.onboardDone&&steps.some(x=>!x[0]);
-  h=`<div class="greet"><div class="greettext"><b>Welcome${db.settings.familyName?', '+esc(db.settings.familyName):''}</b><span>Everything for your home, in one place.</span></div>${versionBadgeHtml()}</div>
+  const showGuide=permIsMasterViewer()&&!db.settings.onboardDone&&steps.some(x=>!x[0]);
+  h=permPreviewBannerHtml()+`<div class="greet"><div class="greettext"><b>Welcome${db.settings.familyName?', '+esc(db.settings.familyName):''}</b><span>Everything for your home, in one place.</span></div>${versionBadgeHtml()}</div>
   ${txnSyncStripHtml()}
   ${showGuide?`<div class="guide"><div class="guidehead"><b>👋 Start here — 4 quick steps</b><button type="button" class="smallbtn" id="guideDone">Hide</button></div>
    ${steps.map(x=>`<button type="button" class="guidestep" data-go="${x[2]}"><span>${x[0]?'✅':'⬜'}</span>${x[1]}<em>›</em></button>`).join('')}</div>`:''}
@@ -1661,35 +1938,35 @@ function render(){
    <p class="hint">${/iPhone|iPad/.test(navigator.userAgent)?'In Safari tap Share ⬆️ → Add to Home Screen → Add. Then open Family One from your home screen like an app.':'Tap the browser menu ⋮ → Install app / Add to Home screen.'}</p>
    ${installPrompt?'<button type="button" class="primary" id="installNow">Install app</button>':''}</div>`:''}
   ${reminderSlidesHtml(remSlides)}
-  ${healthHomeCardHtml()}
-  ${growthHomeCardHtml()}
-  ${memoriesHomeCardHtml()}
+  ${permCardVisible('health')?healthHomeCardHtml():''}
+  ${permCardVisible('growth')?growthHomeCardHtml():''}
+  ${permCardVisible('memories')?memoriesHomeCardHtml():''}
   <h3 class="allcards">All cards</h3>
   <div class="cards">
   ${card('money','💰','Money',`<span class="${balCls(t.b)}">Balance ${signedFmt(t.b)}</span>`,`This month: <span class="pos">in +${fmt(mt.i)}</span> · <span class="neg">out −${fmt(mt.e)}</span>`)}
-  ${card('family','👨‍👩‍👧‍👦','Family',db.people.length?db.people.map(x=>esc(x.name)).slice(0,4).join(' · '):'No members yet',db.people.length?`${db.people.length} members`:'Tap to add family')}
+  ${card('family','👨‍👩‍👧‍👦','Family',visList('people').length?visList('people').map(x=>esc(x.name)).slice(0,4).join(' · '):'No members yet',visList('people').length?`${visList('people').length} members`:'Tap to add family')}
   ${card('settings','🔄','Family Sync',esc(syncHomeLine()),syncState.familyId?(syncState.role==='master'?'👑 You are master admin':'Member · only master can delete'):'Tap to sign in / join family')}
-  ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
-  ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
-  ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',((db.health||[]).some(x=>x&&(x.metric==='steps'||x.metric==='weight'))?'Health synced ✓ · ':'')+((db.growth||[]).length?'Growth updated ✓ · ':'')+(db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record'))}
-  ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
-  ${(db.sections||[]).map(sec=>{const l=customList(sec.id);
+  ${card('docs','📁','Documents',visList('docs').length?esc(visList('docs')[0].name):'No documents yet',visList('docs').length?`${visList('docs').length} documents saved`:'Tap to add document')}
+  ${card('reminders','🔔','Reminders',`${visList('reminders').filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
+  ${card('medical','🏥','Medical',visList('medical')[0]?esc(medTitle(visList('medical')[0])):'No records yet',((permCardVisible('health')&&visList('health').some(x=>x&&(x.metric==='steps'||x.metric==='weight')))?'Health synced ✓ · ':'')+((permCardVisible('growth')&&visList('growth').length)?'Growth updated ✓ · ':'')+(visList('medical')[0]?esc(medSub(visList('medical')[0])):'Tap to add medical record'))}
+  ${card('school','🎒','School',visList('school')[0]?esc(schoolTitle(visList('school')[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
+  ${(db.sections||[]).filter(sec=>permCardVisible('custom:'+sec.id)).map(sec=>{const l=visList('custom:'+sec.id);
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
-  <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
-  <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v47 · Data saved on this phone + your Google Drive backup</p>`}
+  ${permIsMasterViewer()?`<button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>`:''}
+  ${permCardVisible('bills')?`<button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${visList('bills').length?visList('bills').length+' bills/EMIs · '+fmt(visList('bills').filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>`:''}
+  </div><p class="footer">Family One v48 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const ym=selMonth(),mt=monthTotalsFor(ym);
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
-   for(const c of [...INCOME_CATS,...EXPENSE_CATS,...customMoneyCats('income'),...customMoneyCats('expense'),...db.money.map(m=>m.category),...db.bills.map(b=>b.category)])
+   for(const c of [...INCOME_CATS,...EXPENSE_CATS,...customMoneyCats('income'),...customMoneyCats('expense'),...visList('money').map(m=>m.category),...visList('bills').map(b=>b.category)])
     {const clean=String(c||'').trim();if(clean&&!seen.has(clean.toLowerCase())){seen.add(clean.toLowerCase());out.push(clean)}}return out})();
   const moneyPerson=m=>m.owner||m.member||m.person||'Family';
-  const moneyOpts=filterOpts([...db.money.map(moneyPerson),...db.bills.map(b=>b.owner||b.member||'Family')]);
-  const loanBills=db.bills.filter(isLoanBill).filter(b=>(moneyCatFilter==='All'||b.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(b.owner||b.member||'Family')===moneyPersonFilter)).sort((a,b)=>billDueIn(a)-billDueIn(b));
+  const moneyOpts=filterOpts([...visList('money').map(moneyPerson),...visList('bills').map(b=>b.owner||b.member||'Family')]);
+  const loanBills=visList('bills').filter(isLoanBill).filter(b=>(moneyCatFilter==='All'||b.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(b.owner||b.member||'Family')===moneyPersonFilter)).sort((a,b)=>billDueIn(a)-billDueIn(b));
   const loanBillIds=new Set(loanBills.map(b=>b.id)),loanBillExt=new Set(loanBills.map(b=>b.externalId).filter(Boolean)),loanBillKeys=new Set(loanBills.map(b=>emiKey(b.name,b.amount)));
-  const list=[...db.money].reverse().filter(m=>String(m.date||'').slice(0,7)===ym&&(moneyFilter==='all'||(moneyFilter==='emi'?(m.emi&&!loanBillIds.has(m.billId)&&!(m.externalId&&loanBillExt.has(m.externalId))&&!loanBillKeys.has(emiKey(m.name,m.amount))):m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(moneyPerson(m))===moneyPersonFilter));
+  const list=[...visList('money')].reverse().filter(m=>String(m.date||'').slice(0,7)===ym&&(moneyFilter==='all'||(moneyFilter==='emi'?(m.emi&&!loanBillIds.has(m.billId)&&!(m.externalId&&loanBillExt.has(m.externalId))&&!loanBillKeys.has(emiKey(m.name,m.amount))):m.type===moneyFilter))&&(moneyCatFilter==='All'||m.category===moneyCatFilter)&&(moneyPersonFilter==='All'||canonKey(moneyPerson(m))===moneyPersonFilter));
   const billRowHtml=b=>`<div class="row billrow docrow" data-search="${esc(searchText(b.name,b.category,b.owner,b.member,b.note,b.amount,'EMI loan'))}"><button type="button" class="rowmain" data-edit-kind="bills" data-edit-id="${esc(b.id)}"><span>${billPaid(b)?'✅':'🧾'} ${esc(b.name)}<small>${esc(b.category||'Bill')} · ${billAmtText(b)} · ${billDueText(b)}${billPaid(b)?' · paid':' · not paid'} · remind ${billRemindDays(b)} day(s) before${b.note?' · '+esc(b.note):''}</small></span><em>›</em></button><span class="rowactions"><button type="button" class="smallbtn" data-bill-paid="${esc(b.id)}">${billPaid(b)?'Undo paid':'Mark paid'}</button>${actBtns('bills',b.id)}</span></div>`;
-  const catTotals={};db.money.filter(m=>m.type==='expense'&&String(m.date||'').slice(0,7)===ym)
+  const catTotals={};visList('money').filter(m=>m.type==='expense'&&String(m.date||'').slice(0,7)===ym)
    .forEach(m=>{const c=m.category||'Other expense';catTotals[c]=(catTotals[c]||0)+ +m.amount});
   const topCats=Object.entries(catTotals).sort((a,b)=>b[1]-a[1]).slice(0,3);
   const spentPct=mt.i>0?Math.round(mt.e/mt.i*100):(mt.e>0?100:0);
@@ -1699,34 +1976,35 @@ function render(){
    const base=billBaseDate(b);if(!base)return false;
    if(rep==='once')return isoOf(base).slice(0,7)===ym&&!billPaid(b);
    return base.getMonth()+1===+ym.slice(5,7)&&!(b.paidOccurrences||[]).includes(ym+'-'+String(base.getDate()).padStart(2,'0'))&&!(b.paidYears||[]).includes(+ym.slice(0,4))};
-  const upBills=ym>=localToday().slice(0,7)?db.bills.filter(billDueInMonth):[];
+  const upBills=ym>=localToday().slice(0,7)?visList('bills').filter(billDueInMonth):[];
   const upTotal=upBills.reduce((a,b)=>a+(+b.amount||0),0);
   const upVaries=upBills.filter(b=>!(+b.amount>0)).map(b=>String(b.name||'Bill').replace(/ Bill$/,''));
   const upText=upBills.length?(fmt(upTotal)+(upVaries.length?' + '+upVaries.join(', '):'')):'Nothing due';
   const topMax=topCats.length?topCats[0][1]:1;
-  h=`<div class="hero moneycard">
+  h=(permCardVisible('money')?`<div class="hero moneycard">
   <div class="monthsel"><button type="button" data-money-month="-1" aria-label="Previous month">‹</button><b>${monthLabel(ym)}</b><button type="button" data-money-month="1" aria-label="Next month">›</button></div>
   <small class="monthbal">MONTH BALANCE</small><b class="bigbal ${balCls(mt.b)}">${signedFmt(mt.b)}</b>
   <div class="incexp"><span class="pos">Income +${fmt(mt.i)}</span><span class="neg">Expense −${fmt(mt.e)}</span></div>
   <div class="spentbar" role="img" aria-label="${esc(spentLabel)}"><i style="width:${Math.min(100,spentPct)}%"></i></div>
   <div class="spentrow"><span>${spentLabel}</span><span>All entries ${signedFmt(t.b)}</span></div>
   ${topCats.length?`<div class="tophead">TOP EXPENSE · TAP TO VIEW</div>${topCats.map((x,i)=>`<button type="button" class="toprow" data-top-cat="${esc(x[0])}"><span class="toprank">${i+1}</span><span class="topmain"><span class="topname">${esc(x[0])}</span><span class="topbar"><i style="width:${Math.max(4,Math.round(x[1]/topMax*100))}%"></i></span></span><em class="neg">−${fmt(x[1])} ›</em></button>`).join('')}`:'<div class="tophead">TOP EXPENSE</div><p class="hint">No expense in '+monthLabel(ym)+' yet.</p>'}
-  <button type="button" class="upbills" id="upBillsBtn"><span>Upcoming bills due</span><em>${esc(upText)} ›</em></button>
+  ${permCardVisible('bills')?`<button type="button" class="upbills" id="upBillsBtn"><span>Upcoming bills due</span><em>${esc(upText)} ›</em></button>`:''}
   </div>
- <button class="primary" data-add="money">+ Add income / expense</button>
- <button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
+ <button class="primary" data-add="money">+ Add income / expense</button>`:'')+
+ (permCardVisible('bills')?`<button type="button" class="ghost importbtn" data-add="bills">🧾 + Add bill / EMI due date</button>
  <h3>Bills &amp; EMI due dates</h3>
- <div id="billList">${rows([...db.bills].sort((a,b)=>billDueIn(a)-billDueIn(b)),billRowHtml,'No bills/EMI due dates yet — tap Add bill / EMI above')}</div>
+ <div id="billList">${rows([...visList('bills')].sort((a,b)=>billDueIn(a)-billDueIn(b)),billRowHtml,'No bills/EMI due dates yet — tap Add bill / EMI above')}</div>`:'')+
+ (permCardVisible('money')?`
  <div class="chips">${mf.map(x=>`<button type="button" class="chip ${moneyFilter===x[0]?'on':''}" data-mfilter="${x[0]}">${x[1]}</button>`).join('')}</div>
  ${filterChips(moneyOpts,moneyPersonFilter,'data-money-person')}
- ${db.money.length||db.bills.length?`<input id="moneySearch" type="search" placeholder="🔍 Search money / bills — name, category, person…" aria-label="Search money and bills" value="${esc(searchQ.money||'')}">`:''}
+ ${visList('money').length||visList('bills').length?`<input id="moneySearch" type="search" placeholder="🔍 Search money / bills — name, category, person…" aria-label="Search money and bills" value="${esc(searchQ.money||'')}">`:''}
  ${usedCats.length?`<label>Category filter</label><select id="moneyCatFilter"><option>All</option>${usedCats.map(c=>`<option ${moneyCatFilter===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`:''}
  <h3>${moneyFilter==='emi'?'EMI list':'Entries · '+monthLabel(ym)}</h3>
  <div id="moneyList">${moneyFilter==='emi'?loanBills.map(billRowHtml).join(''):''}${(moneyFilter==='emi'&&loanBills.length&&!list.length)?'':rows(list,m=>`<div class="row docrow" data-search="${esc(searchText(m.name,m.category,moneyPerson(m),m.note,m.date,m.amount,m.type))}"><button type="button" class="rowmain" data-edit-kind="money" data-edit-id="${esc(m.id)}"><span class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'⬆':'⬇'} ${esc(m.name)}${m.emi?' · EMI':''}<small>${esc(m.date||'')}${m.category?' · '+esc(m.category):''}${m.emi?' · due day '+(m.dueDay||'-')+' monthly':''}</small></span></button><span class="rowend"><em class="${m.type==='income'?'pos':'neg'}">${m.type==='income'?'+':'−'}${fmt(m.amount)}</em>${actBtns('money',m.id)}</span></div>`,
-   (moneyFilter==='emi'&&loanBills.length)?'':moneyPersonFilter!=='All'?'No entries for this person yet':moneyFilter==='emi'?'No loan EMI yet — tap Add bill / EMI above to add one':'No entries in '+monthLabel(ym)+' — tap Add above or change month')}<div class="row empty" id="moneyNoMatch" hidden>No money entry matches your search.</div></div>`}
+   (moneyFilter==='emi'&&loanBills.length)?'':moneyPersonFilter!=='All'?'No entries for this person yet':moneyFilter==='emi'?'No loan EMI yet — tap Add bill / EMI above to add one':'No entries in '+monthLabel(ym)+' — tap Add above or change month')}<div class="row empty" id="moneyNoMatch" hidden>No money entry matches your search.</div></div>`:'')}
  if(screen==='family'){h=`<button class="primary" data-add="people">+ Add family member</button>
  <p class="hint">Tap a name to see everything related to that person — documents, medical, school, homework and reminders.</p>`+
-  rows(db.people,p=>{const rel=relatedFor(p),showSchool=isChildPerson(p);
+  rows(visList('people'),p=>{const rel=relatedFor(p),showSchool=isChildPerson(p);
    return `<div class="person"><button type="button" class="personmain" data-person="${esc(p.id)}"><i>${esc((p.name||'?')[0].toUpperCase())}</i><span class="persontext"><b>${esc(p.name)}</b><span>${esc(personSub(p))}</span><span class="relcount">📁 ${rel.docs.length} docs · 🏥 ${rel.medical.length}${showSchool?` · 🎒 ${rel.school.length} · 📚 ${rel.homework.filter(x=>!x.done).length} homework`:''} · 🔔 ${rel.reminders.filter(x=>!x.done).length}</span></span><em class="viewarrow">View ›</em></button>
    ${p.phone?`<span class="callrow"><a class="docbtn" href="tel:${esc(String(p.phone).replace(/[^+\d]/g,''))}">📞 Call</a><a class="docbtn" href="https://wa.me/${esc(String(p.phone).replace(/\D/g,''))}" target="_blank" rel="noopener">WhatsApp</a></span>`:''}${actBtns('people',p.id)}</div>`},'No family members yet — tap Add above')+
   (()=>{const rel=relatedFor({id:'__family',name:'Family'}),cnt=rel.docs.length+rel.medical.length+rel.school.length+rel.homework.length+rel.reminders.length;
@@ -1735,44 +2013,44 @@ function render(){
  <button type="button" class="ghost importbtn" id="importDrive">⬇️ Import from Google Drive</button>
  <p class="hint">Upload from phone to Drive, import a file already in Drive, or save a Drive / manual link.</p>
  <p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details in notes. Share Aadhaar/PAN only with trusted people.</p>
- ${filterChips(filterOpts(db.docs.map(d=>docOwner(d))),docOwnerFilter,'data-owner-filter')}
- ${db.docs.length?`<input id="docSearch" type="search" placeholder="🔍 Search documents — name, person, type, file…" aria-label="Search documents" value="${esc(searchQ.docs||'')}">
- <p class="hint" id="docCount">${db.docs.length} documents</p>`:''}<div id="docList">`+
-  rows(db.docs,d=>`<div class="row docrow" data-owner="${esc(canonKey(docOwner(d)))}" data-search="${esc(searchText(d.name,d.title,docOwner(d),d.member,d.docType,d.expiryDate,d.note,d.fileName,d.driveFileId))}"><button type="button" class="rowmain docname" data-edit-kind="docs" data-edit-id="${esc(d.id)}"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><em>›</em></button><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button>${actBtns('docs',d.id)}</span></div>`,'No documents yet — tap Add above')+
+ ${filterChips(filterOpts(visList('docs').map(d=>docOwner(d))),docOwnerFilter,'data-owner-filter')}
+ ${visList('docs').length?`<input id="docSearch" type="search" placeholder="🔍 Search documents — name, person, type, file…" aria-label="Search documents" value="${esc(searchQ.docs||'')}">
+ <p class="hint" id="docCount">${visList('docs').length} documents</p>`:''}<div id="docList">`+
+  rows(visList('docs'),d=>`<div class="row docrow" data-owner="${esc(canonKey(docOwner(d)))}" data-search="${esc(searchText(d.name,d.title,docOwner(d),d.member,d.docType,d.expiryDate,d.note,d.fileName,d.driveFileId))}"><button type="button" class="rowmain docname" data-edit-kind="docs" data-edit-id="${esc(d.id)}"><span>${d.driveFileId?'☁️':'📄'} ${esc(d.name)}<small>${esc(docSub(d)||'Saved document')}</small></span><em>›</em></button><span class="docactions">${docLink(d)?`<a class="docbtn" href="${esc(docLink(d))}" target="_blank" rel="noopener">Open</a>`:''}<button type="button" class="docbtn" data-print-doc="${esc(d.id)}">🖨️ Print</button><button type="button" class="docbtn" data-share-doc="${esc(d.id)}">↗ Share</button><button type="button" class="docbtn" data-download-doc="${esc(d.id)}">⬇ Download</button>${actBtns('docs',d.id)}</span></div>`,'No documents yet — tap Add above')+
   `<div class="row empty" id="docNoMatch" hidden>No document matches — try another name or person.</div></div>`}
- if(screen==='reminders'){const sorted=[...db.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0));
+ if(screen==='reminders'){const sorted=[...visList('reminders')].sort((a,b)=>(a.done?1:0)-(b.done?1:0));
   h=`<button class="primary" data-add="reminders">+ Add reminder</button>
- ${filterChips(filterOpts(db.reminders.map(r=>r.assignee||r.member||'Family')),remFilter,'data-rem-filter')}
- ${db.reminders.length?`<input id="remSearch" type="search" placeholder="🔍 Search reminders — name, person…" aria-label="Search reminders" value="${esc(searchQ.reminders||'')}">`:''}
+ ${filterChips(filterOpts(visList('reminders').map(r=>r.assignee||r.member||'Family')),remFilter,'data-rem-filter')}
+ ${visList('reminders').length?`<input id="remSearch" type="search" placeholder="🔍 Search reminders — name, person…" aria-label="Search reminders" value="${esc(searchQ.reminders||'')}">`:''}
  ${'Notification'in window&&Notification.permission==='default'?'<button type="button" class="ghost" id="notifBtn">🔔 Enable phone notifications</button>':''}
- <p class="hint">Tap a reminder to mark it done. ${db.reminders.filter(r=>!r.done).length} pending. Use 📅 Calendar for a reliable phone-calendar reminder (best on iPhone).</p>`+
+ <p class="hint">Tap a reminder to mark it done. ${visList('reminders').filter(r=>!r.done).length} pending. Use 📅 Calendar for a reliable phone-calendar reminder (best on iPhone).</p>`+
   '<div id="remList">'+rows(sorted,r=>`<div class="row docrow ${r.done?'done':''}" data-member="${esc(canonKey(r.assignee||r.member||'Family'))}" data-search="${esc(searchText(r.name,r.assignee,r.member,r.note,r.date,r.time))}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet — tap Add above')+'<div class="row empty" id="remNoMatch" hidden>No reminder matches — try another name or person.</div></div>'}
  if(screen==='health'){h=healthScreenHtml()}
  if(screen==='growth'){h=growthScreenHtml()}
  if(screen==='memories'){h=memoriesScreenHtml()}
- if(screen==='medical'){const medMembers=[...new Set(db.medical.map(medMember).filter(Boolean))];
-  h=healthDashboardHtml()+growthMedicalHtml()+`<button class="primary" data-add="medical">+ Add medical record</button>
+ if(screen==='medical'){const medMembers=[...new Set(visList('medical').map(medMember).filter(Boolean))];
+  h=(permCardVisible('health')?healthDashboardHtml():'')+(permCardVisible('growth')?growthMedicalHtml():'')+`<button class="primary" data-add="medical">+ Add medical record</button>
  <p class="hint">Doctor visit, medicine, next visit and prescription/report — all in one record.</p><p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details here.</p>
- ${filterChips(filterOpts(db.medical.map(m=>medMember(m)||'Family')),medFilter,'data-med-filter')}
- ${db.medical.length?`<input id="medSearch" type="search" placeholder="🔍 Search medical — problem, person, doctor, medicine, file…" aria-label="Search medical records" value="${esc(searchQ.medical||'')}">`:''}<div id="medList">`+
-  rows(db.medical,m=>`<div class="row docrow" data-member="${esc(canonKey(medMember(m)||'Family'))}" data-search="${esc(searchText(medTitle(m),m.name,medMember(m),m.owner,m.doctor,m.medicine,m.allergy,m.note,m.fileName,m.date,m.nextVisit))}"><button type="button" class="rowmain docname" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet — tap Add above')+
+ ${filterChips(filterOpts(visList('medical').map(m=>medMember(m)||'Family')),medFilter,'data-med-filter')}
+ ${visList('medical').length?`<input id="medSearch" type="search" placeholder="🔍 Search medical — problem, person, doctor, medicine, file…" aria-label="Search medical records" value="${esc(searchQ.medical||'')}">`:''}<div id="medList">`+
+  rows(visList('medical'),m=>`<div class="row docrow" data-member="${esc(canonKey(medMember(m)||'Family'))}" data-search="${esc(searchText(medTitle(m),m.name,medMember(m),m.owner,m.doctor,m.medicine,m.allergy,m.note,m.fileName,m.date,m.nextVisit))}"><button type="button" class="rowmain docname" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet — tap Add above')+
   `<div class="row empty" id="medNoMatch" hidden>No medical record for this person / search.</div></div>`}
- if(screen==='school'){const kids=[...new Set(db.school.map(m=>m.child).filter(Boolean))];
-  const hwSorted=[...db.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)||String(a.dueDate||a.date).localeCompare(String(b.dueDate||b.date)));
+ if(screen==='school'){const kids=[...new Set(visList('school').map(m=>m.child).filter(Boolean))];
+  const hwSorted=[...visList('homework')].sort((a,b)=>(a.done?1:0)-(b.done?1:0)||String(a.dueDate||a.date).localeCompare(String(b.dueDate||b.date)));
   h=`<div class="guide"><div class="guidehead"><b>📚 Homework — ${hwToday().length} pending today · ${hwPending().length} pending total</b></div>
   <button class="primary" data-add="homework">+ Add homework</button>
   <div id="hwList">${rows(hwSorted,h=>`<div class="row docrow ${h.done?'done':''}" data-child="${esc(canonKey(h.child||h.member||'Family'))}" data-search="${esc(searchText(h.task,h.name,h.subject,h.child,h.member,h.note,h.fileName))}"><button type="button" class="rowmain" data-hw-toggle="${esc(h.id)}"><span>${h.done?'✅':'📚'} ${esc(h.task||h.name)}<small>${esc(hwSub(h))}</small></span><em>${h.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(h)?`<a class="smallbtn" href="${esc(docLink(h))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',h.id)}</span></div>`,'No homework yet — tap Add homework')}<div class="row empty" id="hwNoMatch" hidden>No homework for this child / search.</div></div></div>
   <button class="primary" data-add="school">+ Add school note</button>
  <p class="hint">Child, school, class/section, fees, exam, teacher and homework — all in one note.</p>
- ${filterChips(filterOpts([...db.school.map(m=>m.child||m.member||'Family'),...db.homework.map(h=>h.child||h.member||'Family')]),schoolFilter,'data-school-filter')}
- ${db.school.length||db.homework.length?`<input id="schoolSearch" type="search" placeholder="🔍 Search school / homework — name, child, subject, teacher, file…" aria-label="Search school notes and homework" value="${esc(searchQ.school||'')}">`:''}<div id="schoolList">`+
-  rows(db.school,m=>`<div class="row docrow" data-child="${esc(canonKey(m.child||m.member||'Family'))}" data-search="${esc(searchText(schoolTitle(m),m.name,m.child,m.member,m.school,m.className,m.section,m.teacherName,m.note,m.fileName))}"><button type="button" class="rowmain docname" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school notes yet — tap Add above')+
+ ${filterChips(filterOpts([...visList('school').map(m=>m.child||m.member||'Family'),...visList('homework').map(h=>h.child||h.member||'Family')]),schoolFilter,'data-school-filter')}
+ ${visList('school').length||visList('homework').length?`<input id="schoolSearch" type="search" placeholder="🔍 Search school / homework — name, child, subject, teacher, file…" aria-label="Search school notes and homework" value="${esc(searchQ.school||'')}">`:''}<div id="schoolList">`+
+  rows(visList('school'),m=>`<div class="row docrow" data-child="${esc(canonKey(m.child||m.member||'Family'))}" data-search="${esc(searchText(schoolTitle(m),m.name,m.child,m.member,m.school,m.className,m.section,m.teacherName,m.note,m.fileName))}"><button type="button" class="rowmain docname" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school notes yet — tap Add above')+
   `<div class="row empty" id="schoolNoMatch" hidden>No school note for this child / search.</div></div>`}
 
  if(screen==='member'){
   const person=selectedPersonId==='__family'?{id:'__family',name:'Family / unassigned',relation:'Records with no person selected'}
    :db.people.find(p=>p.id===selectedPersonId);
-  if(!person){screen='family';return render()}
+  if(!person||(person.id!=='__family'&&!permProfileVisible(person.name))){screen='family';return render()}
   const rel=relatedFor(person),prefill=person.id==='__family'?'Family':person.name,showSchool=person.id==='__family'||isChildPerson(person);
   const alerts=[];
   rel.docs.forEach(d=>{const e=expiryInfo(d);if(e&&e.n<=30)alerts.push('📁 '+d.name+' — '+e.label)});
@@ -1792,7 +2070,7 @@ function render(){
   <div class="countgrid">${[['docs','📁','Documents',rel.docs.length],['medical','🏥','Medical',rel.medical.length],...(showSchool?[['school','🎒','School',rel.school.length],['homework','📚','Homework',rel.homework.filter(x=>!x.done).length+' pending']]:[]),['reminders','🔔','Reminders',rel.reminders.filter(x=>!x.done).length+' pending'],['money','💰','Money / Bills',rel.money.length+rel.bills.length]].map(x=>`<a class="countchip" href="#sec-${x[0]}"><span>${x[1]}</span><b>${x[3]}</b><small>${x[2]}</small></a>`).join('')}</div>
   ${alerts.length?`<div class="alertstrip memberalerts"><b>⚠️ Needs attention</b><small>${alerts.map(esc).join('<br>')}</small></div>`:''}
   <h3>Quick add for ${esc(person.name)}</h3>
-  <div class="quickgrid memberquick">${[['docs','📁','Add document'],['medical','🏥','Add medical'],...(showSchool?[['school','🎒','Add school'],['homework','📚','Add homework']]:[]),['reminders','🔔','Add reminder'],['money','💰','Add money']].map(x=>`<button type="button" class="quickbtn" data-quick-person="${x[0]}" data-prefill="${esc(prefill)}"><span>${x[1]}</span>${x[2]}</button>`).join('')}</div>`
+  <div class="quickgrid memberquick">${[['docs','📁','Add document'],['medical','🏥','Add medical'],...(showSchool?[['school','🎒','Add school'],['homework','📚','Add homework']]:[]),['reminders','🔔','Add reminder'],['money','💰','Add money']].filter(x=>permCardVisible(x[0])).map(x=>`<button type="button" class="quickbtn" data-quick-person="${x[0]}" data-prefill="${esc(prefill)}"><span>${x[1]}</span>${x[2]}</button>`).join('')}</div>`
   +sec('docs','📁','Documents',rel.docs,docRow,'No documents for '+esc(person.name)+' yet — tap Add document above')
   +sec('medical','🏥','Medical records',rel.medical,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet')
   +(showSchool?sec('growth','📈','Child growth',rel.growth||[],g=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="growth" data-edit-id="${esc(g.id)}"><span>📈 ${esc(g.name||'Measurement')}<small>${esc([g.date?fmtDate(g.date):'',g.heightCm?g.heightCm+' cm':'',g.weightKg?g.weightKg+' kg':''].filter(Boolean).join(' · '))}</small></span><em>›</em></button>${actBtns('growth',g.id)}</div>`,'No growth measurements yet'):'')
@@ -1806,7 +2084,7 @@ function render(){
     x=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="custom:${esc(g.sec.id)}" data-edit-id="${esc(x.id)}"><span>${esc(g.sec.icon||'📂')} ${esc(x.name)}<small>${esc(customSub(x)||'Saved record')}</small></span><em>›</em></button><span class="docactions">${docLink(x)?`<a class="docbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('custom:'+g.sec.id,x.id)}</span></div>`,'')).join('')}
  if(screen==='custom'){const sec=sectionById(selectedSectionId);
   if(!sec){screen='home';return render()}
-  const list=customList(sec.id),owners=filterOpts(list.map(x=>x.owner||x.member||'Family'));
+  const list=visList('custom:'+sec.id),owners=filterOpts(list.map(x=>x.owner||x.member||'Family'));
   h=`<button type="button" class="ghost backbtn" data-go="home">‹ Back to Home</button>
   <div class="hero"><small>${esc(sec.icon||'📂')} Section</small><b>${esc(sec.name)}</b>
   <span>${list.length} record${list.length===1?'':'s'} · tap a record to edit</span></div>
@@ -1822,7 +2100,8 @@ function render(){
    'No records in '+esc(sec.name)+' yet — tap Add above')+
   `<div class="row empty" id="customNoMatch" hidden>No record for this person / search.</div></div>
   ${!list.length&&canDelete()?`<button type="button" class="ghost" data-del-section="${esc(sec.id)}">🗑️ Delete this empty section</button>`:''}`}
- if(screen==='settings'){h=syncCardHtml()+`<div class="settingsbox"><h3>Family name</h3>
+ if(screen==='permissions'){h=permScreenHtml()}
+ if(screen==='settings'){h=permPreviewBannerHtml()+syncCardHtml()+permSettingsBoxHtml()+`<div class="settingsbox"><h3>Family name</h3>
  <label for="familyName">Name shown on Home</label>
  <input id="familyName" maxlength="60" value="${esc(db.settings.familyName)}" placeholder="e.g. Your family">
  <button class="primary" id="saveSettings">Save settings</button>
@@ -1889,20 +2168,21 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v47</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v48</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
  <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
  ${installPrompt&&!isStandalone()?'<button type="button" class="primary" id="installNow2">Install app</button>':''}
- <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${(db.health||[]).length} health · ${(db.growth||[]).length} growth · ${(db.vaccines||[]).length} vaccines · ${(db.milestones||[]).length} milestones · ${(db.memories||[]).length} memories · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
+ <p>Your data: ${visList('money').length} money · ${visList('bills').length} bills · ${visList('people').length} family · ${visList('docs').length} documents · ${visList('reminders').length} reminders · ${visList('medical').length} medical · ${visList('health').length} health · ${visList('growth').length} growth · ${visList('vaccines').length} vaccines · ${visList('milestones').length} milestones · ${visList('memories').length} memories · ${visList('school').length} school · ${visList('homework').length} homework · ${(db.sections||[]).filter(x=>permCardVisible('custom:'+x.id)).reduce((a,x)=>a+visList('custom:'+x.id).length,0)} in ${(db.sections||[]).filter(x=>permCardVisible('custom:'+x.id)).length} sections (${(db.sections||[]).filter(x=>permCardVisible('custom:'+x.id)).map(x=>esc(x.name)).join(', ')})${permIsMasterViewer()?' · '+db.trash.length+' in trash':''}.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v47</p></div>`}
+ <p class="footer">Family One v48</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
-  (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash.filter(t=>!(t.kind==='health'&&t.item&&!['steps','weight'].includes(t.item.metric))),t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
- app.innerHTML=h;
- document.getElementById('nav').innerHTML=
+  (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash.filter(t=>permRecordVisible(t.kind,t.item||{})&&!(t.kind==='health'&&t.item&&!['steps','weight'].includes(t.item.metric))),t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
+ app.innerHTML=(screen==='home'||screen==='settings'?h:permPreviewBannerHtml()+h);
+ document.getElementById('nav').innerHTML=permNavHtml();
+ if(false)document.getElementById('nav').innerHTML=
   `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
    <button data-go="money" class="${screen==='money'?'on':''}">💰<span>Money</span></button>
    <button class="plus" id="quickAdd" aria-label="Add">+</button>
@@ -1912,6 +2192,7 @@ function render(){
  bindHealth();
  bindGrowth();
  bindMemories();
+ bindPermissions();
  bindReminderSlides();
  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{selectedSectionId=b.dataset.section;customOwnerFilter='All';screen='custom';render();scrollTo(0,0)});
  document.querySelectorAll('[data-add-section]').forEach(b=>b.onclick=()=>openAddSection());
@@ -1941,7 +2222,7 @@ function render(){
  document.querySelectorAll('[data-person]').forEach(b=>b.onclick=()=>{selectedPersonId=b.dataset.person;screen='member';render();scrollTo(0,0)});
  document.querySelectorAll('[data-quick-person]').forEach(b=>b.onclick=()=>openAdd(b.dataset.quickPerson,null,b.dataset.prefill));
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>openAdd(b.dataset.add));
- document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>{const r=db.reminders.find(x=>x.id===b.dataset.toggle);
+ document.querySelectorAll('[data-toggle]').forEach(b=>b.onclick=()=>{if(permPreviewAs)return toast('👁️ Preview only');const r=db.reminders.find(x=>x.id===b.dataset.toggle);
  if(!r.done&&r.repeat&&r.repeat!=='once'&&r.date){const d=new Date(r.date+'T00:00:00');
   if(r.repeat==='daily')d.setDate(d.getDate()+1);else if(r.repeat==='weekly')d.setDate(d.getDate()+7);
   else if(r.repeat==='monthly')d.setMonth(d.getMonth()+1);else if(r.repeat==='yearly')d.setFullYear(d.getFullYear()+1);
@@ -1956,7 +2237,7 @@ function render(){
  const applyMedFilter=()=>applyRowFilter('#medList','member',medFilter,searchQ.medical||'','medNoMatch');
  if(ms)ms.oninput=()=>{searchQ.medical=ms.value;applyMedFilter()};
  applyMedFilter();
- document.querySelectorAll('[data-hw-toggle]').forEach(b=>b.onclick=()=>{const h=db.homework.find(x=>x.id===b.dataset.hwToggle);if(!h)return;
+ document.querySelectorAll('[data-hw-toggle]').forEach(b=>b.onclick=()=>{if(permPreviewAs)return toast('👁️ Preview only');const h=db.homework.find(x=>x.id===b.dataset.hwToggle);if(!h)return;
   if(!h.done&&h.repeat&&h.repeat!=='once'){const adv=iso=>{const d=new Date((iso||localToday())+'T00:00:00');
     do{d.setDate(d.getDate()+1)}while(h.repeat==='weekdays'&&(d.getDay()===0||d.getDay()===6));
     return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
@@ -2016,7 +2297,7 @@ function render(){
  const ds=document.getElementById('docSearch');
  const applyDocFilter=()=>{const shown=applyRowFilter('#docList','owner',docOwnerFilter,searchQ.docs||'','docNoMatch');
   const dc=document.getElementById('docCount');
-  if(dc)dc.textContent=(searchQ.docs||docOwnerFilter!=='All')?shown+' of '+db.docs.length+' documents':db.docs.length+' documents'};
+  if(dc)dc.textContent=(searchQ.docs||docOwnerFilter!=='All')?shown+' of '+visList('docs').length+' documents':visList('docs').length+' documents'};
  if(ds)ds.oninput=()=>{searchQ.docs=ds.value;applyDocFilter()};
  applyDocFilter();
  document.querySelectorAll('[data-print-doc]').forEach(b=>b.onclick=()=>{const d=db.docs.find(x=>x.id===b.dataset.printDoc);if(d)openPrintDoc(d)});
@@ -2058,7 +2339,7 @@ function showUndo(tr){const el=document.getElementById('toast');el.innerHTML='De
  el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,6000);
  document.getElementById('undoBtn').onclick=()=>{if(!guardDelete())return;listForKind(tr.kind).push(tr.item);db.trash=db.trash.filter(x=>x.id!==tr.id);
   save();el.hidden=true;render();toast('Restored ✓')}}
-function toggleBillPaid(id){const b=db.bills.find(x=>x.id===id);if(!b)return;
+function toggleBillPaid(id){if(permPreviewAs)return toast('👁️ Preview only');const b=db.bills.find(x=>x.id===id);if(!b)return;
  const rep=billRepeat(b),occ=billNextDue(b),occIso=isoOf(occ),ym=localToday().slice(0,7);
  b.paidMonths=b.paidMonths||[];b.paidOccurrences=b.paidOccurrences||[];
  if(billPaid(b)){let removedYm=ym,removedIso=occIso;
@@ -2212,8 +2493,11 @@ function biometricAuthenticate(){return new Promise(async resolve=>{
 })}
 
 function openAdd(kind,editId,prefill){
+ if(permPreviewAs)return toast('👁️ Preview only — exit preview to make changes');
+ if(!permCardVisible(permCardForKind(kind)))return toast('🔒 This card is hidden by Master');
  const sheet=document.getElementById('sheet');
  const editing=editId?listForKind(kind).find(x=>x.id===editId):null;
+ if(editing&&!permRecordVisible(kind,editing))return toast('🔒 This record is hidden by Master');
  const isCustom=String(kind).startsWith('custom:'),customSec=isCustom?sectionById(kind.slice(7)):null;
  let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
  const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',homework:'Add homework',bills:'Add bill / EMI',health:'Add health entry',growth:'Add growth measurement',vaccines:'Add vaccine',milestones:'Add milestone',memories:'Add memory'};
@@ -2401,6 +2685,7 @@ function openAdd(kind,editId,prefill){
  <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
  <label>Homework / event note</label><textarea id="fNote" rows="2" placeholder="Homework, events, anything useful">${editing?esc(editing.note||''):''}</textarea>
  <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`}
+ ${permVisFormHtml(kind,editing)}
  <div class="sheetfoot"><button class="primary" id="fSave">${editing?'Save changes':'Save'}</button><button class="ghost" id="fCancel">Cancel</button></div></div>`;
  sheet.hidden=false;document.body.classList.add('sheetopen');const panel=sheet.querySelector('.panel');if(panel)panel.scrollTop=0;prepareDrive();
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
@@ -2839,8 +3124,10 @@ function openAdd(kind,editId,prefill){
   else{const vals={name,note:document.getElementById('fNote').value.trim()};
    if(editing)Object.assign(editing,vals);else db[kind].push({id:uid(),...vals})}
   save();close();render();toast(editing?'Updated ✓':'Saved ✓')};
+ permInstallVisSave(kind,editing);
 }
 function openAddSection(){
+ if(!permIsMasterViewer())return toast('🔒 Only Master can create sections');
  const sheet=document.getElementById('sheet');
  sheet.innerHTML=`<div class="panel"><h2>➕ New section</h2>
  <p class="hint">Create any section you need — it appears as a card on Home. If Google Drive is connected, a same-name folder is created inside <b>Family One</b> in Drive and uploads in this section go there. If Drive is not connected, the folder stays pending and is created when you connect. Importing an Excel sheet with a new name also creates its section and Drive folder.</p>
@@ -2866,11 +3153,12 @@ function openAddSection(){
   }else toast(r.created?'Section "'+r.sec.name+'" created ✓ Connect Drive to create its folder'
    :'Section already exists — opened it')}}
 function openQuickAdd(){
+ if(permPreviewAs)return toast('👁️ Preview only — exit preview to make changes');
  const sheet=document.getElementById('sheet');
  const opts=[['money','💰','Money — income / expense'],['bills','🧾','Bill / EMI due date'],['docs','📁','Document'],['reminders','🔔','Reminder'],
   ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['health','❤️','Health entry'],['growth','📈','Child growth measurement'],['memories','📸','Photo memory'],['school','🎒','School note'],['homework','📚','Homework'],
   ...(db.sections||[]).map(sec=>['custom:'+sec.id,sec.icon||'📂',sec.name]),
-  ['__newsection','➕','New section']];
+  ...(permIsMasterViewer()?[['__newsection','➕','New section']]:[])].filter(o=>o[0]==='__newsection'||permCardVisible(permCardForKind(o[0])));
  sheet.innerHTML=`<div class="panel"><h2>Add…</h2><div class="quickgrid">
  ${opts.map(o=>`<button type="button" class="quickbtn" data-quick="${o[0]}"><span>${o[1]}</span>${o[2]}</button>`).join('')}</div>
  <button class="ghost" id="quickCancel">Cancel</button></div>`;
@@ -3318,7 +3606,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:47,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:48,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -3334,7 +3622,7 @@ function mergeBackup(raw){
   if(!Array.isArray(db[k]))db[k]=[];
   const ids=new Set(db[k].map(x=>x&&x.id));
   incoming[k].forEach(x=>{if(x&&typeof x==='object'&&!isSeed(k,x)&&!ids.has(x.id)){db[k].push(x);added++}})}
- if(incoming.settings&&typeof incoming.settings==='object'){const localLock=db.settings.lock,localBio=db.settings.biometric,localCats=clone(db.settings.customMoneyCats||{income:[],expense:[]});
+ if(incoming.settings&&typeof incoming.settings==='object'){const localLock=db.settings.lock,localBio=db.settings.biometric,localPerms=clone(db.settings.permissions||{}),localCats=clone(db.settings.customMoneyCats||{income:[],expense:[]});
   db.settings={...db.settings,...incoming.settings};
   if(localLock)db.settings.lock=localLock;else delete db.settings.lock; // never let a restore change this phone's PIN
   if(localBio)db.settings.biometric=localBio;else delete db.settings.biometric; // face unlock is this phone only
@@ -3353,13 +3641,17 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
+ // v48: permissions merge — keep the newer permission set, never drop local silently.
+ if(incoming.settings&&incoming.settings.permissions&&typeof incoming.settings.permissions==='object'){
+  const lp=localPerms||{},ip=incoming.settings.permissions;
+  db.settings.permissions=(+ip.updatedAt||0)>=(+lp.updatedAt||0)?clone(ip):clone(lp)}
  if(incoming.settings&&incoming.settings.growth&&typeof incoming.settings.growth==='object'){
   if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
   const lp=db.settings.growth.profiles||{},ip=(incoming.settings.growth.profiles||{});
   db.settings.growth.profiles={...ip,...lp};
   for(const k of Object.keys(ip))db.settings.growth.profiles[k]={...ip[k],...(lp[k]||{})};
   if(!db.settings.growth.child)db.settings.growth.child=incoming.settings.growth.child||''}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=47;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=48;
  for(const k of ['growth','vaccines','milestones','memories'])if(!Array.isArray(db[k]))db[k]=[];
  if(!Array.isArray(db.health))db.health=[];
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
