@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=45; // v45: Health Sync steps + weight only (older records preserved internally)
+const APP_VERSION=46; // v46: Child Growth tracker (WHO 0-5 percentile, vaccines, milestones); v45 data preserved
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -13,7 +13,7 @@ function versionBadgeHtml(){const st=(updateInfo&&updateInfo.version>APP_VERSION
 function refreshVersionBadge(){const b=document.getElementById('versionBadge');if(!b)return;
  const st=(updateInfo&&updateInfo.version>APP_VERSION)?'update':updateCheckState;
  b.className='versionbadge '+st;b.textContent=versionBadgeText();b.setAttribute('aria-label',versionBadgeText())}
-const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','health','trash'];
+const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','health','growth','vaccines','milestones','trash'];
 // v31: Allow Drive folder access (drive.metadata.readonly + drive.file) so manually created Drive folders sync.
 // v29: Drive-to-app sync (Family One subfolders=sections, files=records by Drive id).
 // v28: compact Home slider without gold progress line (auto-rotate kept).
@@ -67,10 +67,10 @@ const DOC_TYPES=['Aadhaar','PAN','Driving Licence','Passport','Voter ID','Ration
 // records (timestamp uids) are always preserved.
 const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
-reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],health:[],trash:[]};
+reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:45,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0}},money:[],people:[],
-docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],health:[],trash:[],
+const emptyDb=()=>({version:46,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0},growth:{child:'',profiles:{}}},money:[],people:[],
+docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -99,7 +99,10 @@ db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
 if(!Array.isArray(db.health))db.health=[];
 if(!db.settings.healthSync||typeof db.settings.healthSync!=='object')db.settings.healthSync={enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0};
-db.version=45;
+for(const k of ['growth','vaccines','milestones'])if(!Array.isArray(db[k]))db[k]=[];
+if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
+if(!db.settings.growth.profiles||typeof db.settings.growth.profiles!=='object')db.settings.growth.profiles={};
+db.version=46;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -131,7 +134,7 @@ function ensureSection(name,icon){const clean=String(name||'').trim().slice(0,40
  db.sections.push(sec);db.custom[id]=[];return{sec,created:true}}
 function customRecordCount(){return Object.values(db.custom||{}).reduce((a,l)=>a+(Array.isArray(l)?l.length:0),0)}
 const SYNC_KEY='familyOneSyncV1',SYNC_META_KEY='familyOneSyncMetaV1';
-const SYNC_COLLECTIONS=['people','docs','medical','school','homework','money','bills','reminders','health','sections','custom'];
+const SYNC_COLLECTIONS=['people','docs','medical','school','homework','money','bills','reminders','health','growth','vaccines','milestones','sections','custom'];
 const FIREBASE_CONFIG={apiKey:'AIzaSyBlzGkgmxHPPrbsHdEIbSQt2UJo4qHwB0I',
  authDomain:'family-one-seenu.firebaseapp.com',projectId:'family-one-seenu',
  storageBucket:'family-one-seenu.firebasestorage.app',messagingSenderId:'924187629946',
@@ -189,7 +192,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v45';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v46';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -795,7 +798,10 @@ function homeSlides(){
   (h.subject?h.subject+' — ':'')+(h.task||h.name||'Homework'),
   [h.child,slideDayLabel(h.dueDate||h.date)||'today'].filter(Boolean).join(' · '),
   new Date((h.dueDate||h.date||localToday())+'T09:00:00'),'school','homework'));
- const pri={medical:0,bills:1,homework:2,school:3,docs:4,reminders:5};
+ (db.vaccines||[]).filter(v=>v&&!v.done&&v.dueDate&&daysTo(v.dueDate)!==null&&daysTo(v.dueDate)<=7).forEach(v=>
+  push('vaccines',v.id,'💉','VACCINE DUE',v.name,[v.child,'due '+fmtDate(v.dueDate),slideDayLabel(v.dueDate)].filter(Boolean).join(' · '),
+   new Date(v.dueDate+'T09:00:00'),'growth','vaccines'));
+ const pri={medical:0,vaccines:1,bills:2,homework:3,school:4,docs:5,reminders:6};
  return out.sort((a,b)=>a.at-b.at||((pri[a.kind]??4)-(pri[b.kind]??4))).slice(0,12);
 }
 const reminderSlideSub=(r,at)=>{
@@ -997,6 +1003,9 @@ function relatedFor(person){
   school:byField(db.school,['child','member']),
   homework:byField(db.homework,['child','member']),
   reminders:byField(db.reminders,['assignee','member']),
+  growth:byField(db.growth||[],['child','member']),
+  vaccines:byField(db.vaccines||[],['child','member']),
+  milestones:byField(db.milestones||[],['child','member']),
   bills:db.bills.filter(b=>personMatches(person,b.owner)||personMatches(person,b.member)||textMatchesPerson(person,b.name,b.category)),
   money:db.money.filter(m=>personMatches(person,m.owner)||personMatches(person,m.member)||personMatches(person,m.person)||textMatchesPerson(person,m.name,m.category)),
   custom:(db.sections||[]).map(sec=>({sec,records:customList(sec.id)
@@ -1179,7 +1188,238 @@ function bindHealth(){const go=(view)=>{healthView=view;screen='health';render()
  const dc=document.getElementById('healthDisconnectBtn');if(dc)dc.onclick=()=>{const hs=healthSettings();
   hs.enabled=false;save();toast('Health sync disconnected — entries kept');healthView='dashboard';render()}}
 
-const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['health','❤️','Health Sync'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
+// v46 Child Growth: monthly measurements, WHO 0-5 percentile (official WHO LMS monthly values),
+// vaccines (India NIS/IAP checklist) and milestones. No sample data is seeded.
+const WHO_LMS={"w":{"boy":[[0.3487,3.3464,0.14602],[0.2303,4.4525,0.13413],[0.1969,5.5714,0.12382],[0.174,6.369,0.11732],[0.1551,7.0069,0.11313],[0.1396,7.5077,0.11081],[0.1256,7.9389,0.10957],[0.1134,8.2963,0.10902],[0.1019,8.62,0.10882],[0.0917,8.9019,0.10881],[0.0821,9.1618,0.1089],[0.0729,9.4136,0.10906],[0.0645,9.646,0.10925],[0.0563,9.8772,0.10949],[0.0487,10.0944,0.10976],[0.0412,10.3139,0.11008],[0.0343,10.5228,0.11041],[0.0276,10.7289,0.11078],[0.021,10.9393,0.1112],[0.0149,11.1409,0.11163],[0.0087,11.3478,0.11212],[0.0029,11.5474,0.11261],[-0.0029,11.7528,0.11315],[-0.0083,11.951,0.11369],[-0.0136,12.1482,0.11425],[-0.0189,12.3506,0.11485],[-0.0239,12.5442,0.11544],[-0.0289,12.7413,0.11604],[-0.0337,12.9288,0.11663],[-0.0385,13.1188,0.11723],[-0.0431,13.2993,0.11781],[-0.0477,13.4824,0.1184],[-0.052,13.6567,0.11896],[-0.0563,13.8285,0.11952],[-0.0607,14.0038,0.12008],[-0.0648,14.1719,0.12062],[-0.0689,14.3443,0.12116],[-0.0729,14.5102,0.12168],[-0.0769,14.6811,0.12221],[-0.0808,14.8462,0.12271],[-0.0846,15.0167,0.12323],[-0.0883,15.1816,0.12373],[-0.092,15.3465,0.12424],[-0.0957,15.5168,0.12478],[-0.0992,15.6815,0.12531],[-0.1028,15.8514,0.12587],[-0.1063,16.0156,0.12642],[-0.1098,16.1851,0.12701],[-0.1131,16.3489,0.12759],[-0.1164,16.5126,0.12818],[-0.1198,16.6818,0.12881],[-0.123,16.8454,0.12942],[-0.1263,17.0145,0.13006],[-0.1294,17.1782,0.13068],[-0.1326,17.3473,0.13133],[-0.1356,17.5107,0.13196],[-0.1387,17.674,0.1326],[-0.1417,17.8425,0.13325],[-0.1447,18.0053,0.13389],[-0.1477,18.1732,0.13454],[-0.1506,18.3352,0.13517]],"girl":[[0.3809,3.2322,0.14171],[0.1727,4.1716,0.13738],[0.0959,5.1315,0.12998],[0.0407,5.8393,0.12622],[-0.0053,6.428,0.12401],[-0.0428,6.8959,0.12274],[-0.0759,7.3016,0.12204],[-0.1039,7.6416,0.12178],[-0.1292,7.9534,0.12181],[-0.1507,8.2259,0.12199],[-0.1698,8.4769,0.12222],[-0.1873,8.7207,0.12247],[-0.2022,8.9462,0.12267],[-0.216,9.1722,0.12283],[-0.2277,9.3861,0.12294],[-0.2385,9.6038,0.12299],[-0.2478,9.8124,0.12303],[-0.2561,10.0196,0.12305],[-0.2637,10.2324,0.12309],[-0.2702,10.4372,0.12315],[-0.2763,10.6481,0.12324],[-0.2814,10.8521,0.12335],[-0.2862,11.0633,0.12351],[-0.2903,11.2684,0.12369],[-0.294,11.4741,0.12389],[-0.2975,11.6868,0.12414],[-0.3005,11.8922,0.12441],[-0.3033,12.1028,0.12472],[-0.3057,12.3042,0.12506],[-0.308,12.5093,0.12545],[-0.3101,12.7047,0.12587],[-0.312,12.9033,0.12634],[-0.3138,13.093,0.12683],[-0.3155,13.2809,0.12736],[-0.3171,13.4739,0.12794],[-0.3186,13.6599,0.12854],[-0.3201,13.8518,0.1292],[-0.3216,14.0373,0.12987],[-0.323,14.2288,0.1306],[-0.3243,14.4136,0.13134],[-0.3257,14.6041,0.13214],[-0.327,14.7877,0.13294],[-0.3283,14.9704,0.13375],[-0.3296,15.1584,0.13461],[-0.3309,15.3395,0.13544],[-0.3322,15.5259,0.13631],[-0.3335,15.7056,0.13715],[-0.3348,15.8908,0.13801],[-0.3361,16.0697,0.13884],[-0.3374,16.2485,0.13967],[-0.3387,16.433,0.14051],[-0.34,16.6114,0.14132],[-0.3414,16.7957,0.14214],[-0.3427,16.9737,0.14292],[-0.344,17.1573,0.14372],[-0.3453,17.3344,0.14448],[-0.3466,17.5107,0.14524],[-0.3479,17.692,0.146],[-0.3492,17.8664,0.14674],[-0.3505,18.0456,0.14749],[-0.3518,18.2179,0.14821]]},"h":{"boy":[[1,49.8842,0.03795],[1,54.6645,0.03559],[1,58.4384,0.03423],[1,61.4013,0.03329],[1,63.9041,0.03257],[1,65.8912,0.03204],[1,67.6435,0.03165],[1,69.1615,0.03139],[1,70.6224,0.03124],[1,71.9714,0.03117],[1,73.2653,0.03118],[1,74.5464,0.03125],[1,75.7391,0.03137],[1,76.9304,0.03154],[1,78.0451,0.03174],[1,79.1613,0.03197],[1,80.2113,0.03222],[1,81.234,0.03249],[1,82.2628,0.03279],[1,83.2318,0.0331],[1,84.2074,0.03342],[1,85.1291,0.03375],[1,86.0589,0.0341],[1,86.9392,0.03445],[1,87.8018,0.03479],[1,87.9737,0.03542],[1,88.7964,0.03576],[1,89.6247,0.0361],[1,90.4056,0.03642],[1,91.1906,0.03674],[1,91.9297,0.03704],[1,92.6735,0.03733],[1,93.3753,0.03761],[1,94.0612,0.03787],[1,94.7559,0.03812],[1,95.4168,0.03836],[1,96.0889,0.03858],[1,96.7298,0.03879],[1,97.3827,0.039],[1,98.006,0.03919],[1,98.6412,0.03937],[1,99.2471,0.03954],[1,99.8441,0.0397],[1,100.4522,0.03986],[1,101.0326,0.04002],[1,101.6246,0.04017],[1,102.191,0.04031],[1,102.7706,0.04045],[1,103.3273,0.04059],[1,103.8806,0.04073],[1,104.4496,0.04086],[1,104.9984,0.041],[1,105.5641,0.04113],[1,106.1104,0.04126],[1,106.6736,0.04139],[1,107.2176,0.04152],[1,107.7607,0.04165],[1,108.3209,0.04177],[1,108.8621,0.0419],[1,109.4203,0.04202],[1,109.9593,0.04214]],"girl":[[1,49.1477,0.0379],[1,53.6326,0.03641],[1,57.0796,0.03568],[1,59.7773,0.0352],[1,62.1071,0.03486],[1,64.019,0.03463],[1,65.751,0.03448],[1,67.2842,0.03441],[1,68.7732,0.0344],[1,70.1463,0.03444],[1,71.4656,0.03452],[1,72.7788,0.03464],[1,74.0049,0.03479],[1,75.2297,0.03496],[1,76.377,0.03514],[1,77.5258,0.03534],[1,78.6055,0.03555],[1,79.6559,0.03576],[1,80.7121,0.03598],[1,81.708,0.0362],[1,82.7116,0.03643],[1,83.6595,0.03665],[1,84.6154,0.03689],[1,85.5184,0.03711],[1,86.4008,0.03733],[1,86.5922,0.03786],[1,87.4358,0.03808],[1,88.2881,0.0383],[1,89.0938,0.03851],[1,89.9072,0.03872],[1,90.6765,0.03893],[1,91.4539,0.03913],[1,92.1906,0.03933],[1,92.9135,0.03952],[1,93.6473,0.03971],[1,94.346,0.03989],[1,95.0572,0.04007],[1,95.7356,0.04024],[1,96.427,0.04041],[1,97.0871,0.04057],[1,97.7601,0.04074],[1,98.4028,0.04089],[1,99.0369,0.04105],[1,99.6834,0.0412],[1,100.3007,0.04135],[1,100.9301,0.0415],[1,101.5312,0.04164],[1,102.1446,0.04179],[1,102.7312,0.04193],[1,103.3113,0.04206],[1,103.9045,0.0422],[1,104.4727,0.04233],[1,105.0541,0.04247],[1,105.6114,0.04259],[1,106.1817,0.04272],[1,106.7284,0.04285],[1,107.2698,0.04297],[1,107.8238,0.0431],[1,108.3547,0.04322],[1,108.8981,0.04335],[1,109.4189,0.04346]]}}; // [L,M,S] by completed month 0..60, WHO expanded tables (wfa/lhfa)
+let growthView='dashboard',growthMetric='weight';
+const growthSettings=()=>{if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
+ if(!db.settings.growth.profiles||typeof db.settings.growth.profiles!=='object')db.settings.growth.profiles={};
+ return db.settings.growth};
+const growthChildren=()=>{const names=childMemberNames();
+ for(const list of [db.growth||[],db.vaccines||[],db.milestones||[]])for(const x of list)
+  if(x&&x.child&&!names.some(n=>canonKey(n)===canonKey(x.child)))names.push(x.child);
+ return names};
+const growthChild=()=>{const kids=growthChildren(),cur=growthSettings().child;
+ return kids.find(k=>canonKey(k)===canonKey(cur))||kids[0]||''};
+function growthProfile(name){const person=(db.people||[]).find(p=>personMatches(p,name));
+ const saved=growthSettings().profiles[canonKey(name)]||{};
+ let sex=saved.sex||'';
+ if(!sex&&person){const rel=normName(person.relation);
+  if(/\b(son|boy)\b/.test(rel))sex='boy';else if(/\b(daughter|girl)\b/.test(rel))sex='girl'}
+ return{name,dob:saved.dob||(person&&person.dob)||'',sex,person}}
+const growthEntries=name=>(db.growth||[]).filter(x=>x&&canonKey(x.child||'')===canonKey(name))
+ .sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+const growthAgeMonths=(dob,date)=>{if(!dob||!date)return null;
+ const d=(new Date(date+'T00:00:00')-new Date(dob+'T00:00:00'))/864e5;
+ return d<0?null:d/30.4375};
+const growthAgeLabel=m=>{if(m===null||m===undefined)return'';
+ if(m<24)return Math.floor(m)+' months';const y=Math.floor(m/12),r=Math.floor(m%12);
+ return y+' yrs'+(r?' '+r+' mo':'')};
+function whoLms(metric,sex,ageM){if(!sex||ageM===null||ageM>60.5)return null;
+ const arr=WHO_LMS[metric==='weight'?'w':'h'][sex];if(!arr)return null;
+ const a=Math.max(0,Math.min(60,ageM)),lo=Math.floor(a),hi=Math.min(60,lo+1),f=a-lo;
+ return arr[lo].map((v,i)=>v+(arr[hi][i]-v)*f)}
+const normCdf=z=>{const t=1/(1+0.2316419*Math.abs(z));
+ const d=0.3989423*Math.exp(-z*z/2);
+ const p=d*t*(0.3193815+t*(-0.3565638+t*(1.781478+t*(-1.821256+t*1.330274))));
+ return z>0?1-p:p};
+function growthPercentile(metric,sex,ageM,value){const lms=whoLms(metric,sex,ageM);
+ if(!lms||!(+value>0))return null;const[L,M,S]=lms;
+ const z=Math.abs(L)<1e-6?Math.log(value/M)/S:(Math.pow(value/M,L)-1)/(L*S);
+ return{pct:Math.max(0.1,Math.min(99.9,normCdf(z)*100)),z}}
+function whoValueAt(metric,sex,ageM,z){const lms=whoLms(metric,sex,ageM);if(!lms)return null;
+ const[L,M,S]=lms;return Math.abs(L)<1e-6?M*Math.exp(S*z):M*Math.pow(1+L*S*z,1/L)}
+const growthBmi=e=>(e&&+e.heightCm>0&&+e.weightKg>0)?(+e.weightKg)/Math.pow(+e.heightCm/100,2):null;
+const growthFmt=(v,u,d=1)=>(v===null||v===undefined||v===''||isNaN(+v))?'—':(+v).toFixed(d)+' '+u;
+const growthDiff=(cur,prev,field,u)=>{if(!cur||!prev||!(+cur[field]>0)||!(+prev[field]>0))return'';
+ const d=+cur[field]-+prev[field];return (d>0?'+':d<0?'−':'')+Math.abs(d).toFixed(1)+' '+u+' since last'};
+function growthChartHtml(name,metric){const prof=growthProfile(name),field=metric==='weight'?'weightKg':'heightCm';
+ const pts=growthEntries(name).filter(e=>+e[field]>0)
+  .map(e=>({e,age:growthAgeMonths(prof.dob,e.date),v:+e[field]}));
+ if(!pts.length)return `<p class="hint">No ${metric} measurements yet.</p>`;
+ const whoOk=prof.sex&&pts.every(p=>p.age!==null&&p.age<=60.5);
+ const ages=pts.map(p=>p.age===null?0:p.age);
+ let xMax=Math.max(12,Math.ceil((Math.max(...ages)+1)/6)*6);if(whoOk)xMax=Math.min(60,xMax);
+ const vals=pts.map(p=>p.v);let yMin=Math.min(...vals),yMax=Math.max(...vals);
+ const lines=[];
+ if(whoOk){for(const[z,label]of[[-1.8808,'P3'],[0,'P50'],[1.8808,'P97']]){
+   const lp=[];for(let a=0;a<=xMax;a+=Math.max(1,xMax/30)){const v=whoValueAt(metric,prof.sex,a,z);
+    if(v!==null){lp.push([a,v]);yMin=Math.min(yMin,v);yMax=Math.max(yMax,v)}}
+   lines.push({label,lp})}}
+ const pad=(yMax-yMin)*0.12||1;yMin-=pad;yMax+=pad;
+ const W=340,H=190,L=34,R=8,T=10,B=26;
+ const X=a=>L+(a/xMax)*(W-L-R),Y=v=>T+(1-(v-yMin)/(yMax-yMin))*(H-T-B);
+ const poly=arr=>arr.map(p=>X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ');
+ const childPts=pts.map(p=>[p.age===null?0:p.age,p.v]);
+ return `<svg class="growthchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${metric} growth chart">
+ <line x1="${L}" y1="${H-B}" x2="${W-R}" y2="${H-B}" class="gaxis"/>
+ <line x1="${L}" y1="${T}" x2="${L}" y2="${H-B}" class="gaxis"/>
+ ${lines.map((l,i)=>`<polyline points="${poly(l.lp)}" class="gline ${i===1?'gmid':''}"/><text x="${W-R-24}" y="${Y(l.lp[l.lp.length-1][1])-3}" class="glabel">${l.label}</text>`).join('')}
+ ${childPts.length>1?`<polyline points="${poly(childPts)}" class="gchild"/>`:''}
+ ${childPts.map(p=>`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4" class="gdot"/>`).join('')}
+ <text x="${L}" y="${H-8}" class="glabel">0</text>
+ <text x="${W-R-52}" y="${H-8}" class="glabel">age ${xMax>=24?Math.round(xMax/12*10)/10+' yrs':xMax+' mo'}</text>
+ <text x="2" y="${T+8}" class="glabel">${yMax.toFixed(metric==='weight'?0:0)}</text>
+ <text x="2" y="${H-B}" class="glabel">${yMin.toFixed(0)}</text></svg>
+ <p class="hint">${whoOk?'Gold line = '+esc(name)+' · P50 = WHO average · P3–P97 = usual range (WHO 0–5 years). Percentile only compares with other children — doctor advice is final.'
+  :(prof.dob&&growthAgeMonths(prof.dob,localToday())>60?'Showing growth trend. Percentile chart is not shown above 5 years (IAP chart) — please confirm with your pediatrician.'
+   :'Showing growth trend. Add date of birth and boy/girl in Add measurement to see WHO percentile.')}</p>`}
+const VACCINE_TEMPLATE=[['BCG',0,'At birth'],['OPV-0 (Polio)',0,'At birth'],['Hepatitis B — birth dose',0,'At birth'],
+['Pentavalent-1',1.5,'6 weeks'],['OPV-1',1.5,'6 weeks'],['Rotavirus-1',1.5,'6 weeks'],['fIPV-1',1.5,'6 weeks'],['PCV-1',1.5,'6 weeks'],
+['Pentavalent-2',2.5,'10 weeks'],['OPV-2',2.5,'10 weeks'],['Rotavirus-2',2.5,'10 weeks'],
+['Pentavalent-3',3.5,'14 weeks'],['OPV-3',3.5,'14 weeks'],['Rotavirus-3',3.5,'14 weeks'],['fIPV-2',3.5,'14 weeks'],['PCV-2',3.5,'14 weeks'],
+['MR-1 (Measles-Rubella)',9,'9 months'],['PCV booster',9,'9 months'],['Vitamin A-1',9,'9 months'],['JE-1 (if advised in your area)',9,'9 months'],
+['MR-2',16,'16–24 months'],['DPT booster-1',16,'16–24 months'],['OPV booster',16,'16–24 months'],['JE-2 (if advised)',16,'16–24 months'],
+['DPT booster-2',60,'5–6 years'],['Td',120,'10 years'],['Td booster',192,'16 years']];
+const MILESTONE_TEMPLATE=[[2,'2 months',['Smiles when you talk/smile','Makes cooing sounds','Lifts head during tummy time']],
+[4,'4 months',['Laughs / chuckles','Turns head towards voice','Holds head steady']],
+[6,'6 months',['Rolls over','Sits with support','Reaches for toys']],
+[9,'9 months',['Sits without support','Babbles mama/dada sounds','Picks small things with fingers']],
+[12,'12 months',['Stands / walks with support','Says 1–2 words','Waves bye-bye']],
+[18,'18 months',['Walks alone','Says a few words','Points to show things']],
+[24,'24 months',['Runs','Joins 2 words','Kicks a ball']],
+[36,'3 years',['Speaks short sentences','Climbs / pedals tricycle','Plays pretend']],
+[48,'4 years',['Tells stories','Hops / stands on one foot','Draws a person']],
+[60,'5 years',['Counts to 10','Writes some letters','Dresses with little help']],
+[72,'6+ years',['Reads simple words','Rides cycle / skips','Follows school routine']]];
+const growthCheckList=(kind,name)=>(db[kind]||[]).filter(x=>x&&canonKey(x.child||'')===canonKey(name));
+function growthSetupChecklist(kind,name){const prof=growthProfile(name);
+ const addMonths=(dob,m)=>{if(!dob)return'';const d=new Date(dob+'T00:00:00');
+  d.setDate(d.getDate()+Math.round(m*30.4375));return isoOf(d)};
+ if(kind==='vaccines'){const have=new Set(growthCheckList(kind,name).map(x=>normName(x.name)));
+  let n=0;for(const[v,m,label]of VACCINE_TEMPLATE)if(!have.has(normName(v))){
+   db.vaccines.push({id:uid(),name:v,child:name,ageLabel:label,ageMonths:m,
+    dueDate:addMonths(prof.dob,m),done:false,doneDate:'',note:'India NIS/IAP — confirm with pediatrician',createdAt:Date.now()});n++}
+  return n}
+ const ageM=growthAgeMonths(prof.dob,localToday());
+ const have=new Set(growthCheckList(kind,name).map(x=>normName(x.name)));let n=0;
+ for(const[m,label,items]of MILESTONE_TEMPLATE){
+  if(ageM!==null&&m>ageM+12)continue;
+  for(const item of items)if(!have.has(normName(item))){
+   db.milestones.push({id:uid(),name:item,child:name,ageLabel:label,ageMonths:m,
+    done:false,doneDate:'',note:'',createdAt:Date.now()});n++}}
+ return n}
+function growthHomeCardHtml(){const kids=growthChildren();
+ if(!kids.length)return `<button type="button" class="healthcard growthcard" id="growthHomeCard"><span class="healthhead"><b>📈 Child Growth</b><em>Open ›</em></span>
+ <small class="healthsub">Add son/daughter in Family first, then track monthly height, weight, vaccines and milestones.</small></button>`;
+ const due=(db.vaccines||[]).filter(v=>v&&!v.done&&v.dueDate&&daysTo(v.dueDate)!==null&&daysTo(v.dueDate)<=7);
+ return `<button type="button" class="healthcard growthcard" id="growthHomeCard"><span class="healthhead"><b>📈 Child Growth</b><em>Open ›</em></span>
+ <span class="healthgrid">${kids.slice(0,2).map(k=>{const e=growthEntries(k).slice(-1)[0];
+  return `<span><b>${esc(k)}</b><small>${e?esc([e.heightCm?e.heightCm+' cm':'',e.weightKg?e.weightKg+' kg':''].filter(Boolean).join(' · '))+' · '+esc(healthMonthShort(String(e.date).slice(0,7))):'No measurement yet'}</small></span>`}).join('')}</span>
+ <small class="healthsub">${due.length?'💉 '+due.length+' vaccine(s) due soon · ':''}${(db.growth||[]).length?'Growth updated ✓ · monthly measurement':'Tap to add first monthly measurement'}</small></button>`}
+const growthMedicalHtml=()=>`<button type="button" class="healthcard growthcard" id="growthMedicalCard"><span class="healthhead"><b>📈 Child Growth Tracker</b><em>Open ›</em></span>
+ <small class="healthsub">${growthChildren().length?esc(growthChildren().join(' · '))+' · height, weight, WHO percentile, vaccines, milestones':'Add son/daughter in Family to start growth tracking'}</small></button>`;
+function growthDashboardHtml(){const kids=growthChildren(),name=growthChild();
+ if(!kids.length)return `<div class="settingsbox healthbox healthEmpty"><h3>📈 No child added yet</h3>
+ <p class="hint">Add your son/daughter in Family first (relation: Son / Daughter, with date of birth). Then growth, vaccines and milestones will show here.</p>
+ <button type="button" class="primary" id="growthAddChild">Add family member</button></div>`;
+ const prof=growthProfile(name),list=growthEntries(name),latest=list.slice(-1)[0],prev=list.slice(-2,-1)[0];
+ const ageM=latest?growthAgeMonths(prof.dob,latest.date):growthAgeMonths(prof.dob,localToday());
+ const pctW=latest?growthPercentile('weight',prof.sex,ageM,latest.weightKg):null;
+ const pctH=latest?growthPercentile('height',prof.sex,ageM,latest.heightCm):null;
+ const bmi=latest?growthBmi(latest):null;
+ const vacDue=growthCheckList('vaccines',name).filter(v=>!v.done&&v.dueDate&&daysTo(v.dueDate)!==null&&daysTo(v.dueDate)<=7);
+ const head=`<div class="seg healthseg">${kids.map(k=>`<button type="button" data-growth-child="${esc(k)}" class="${canonKey(k)===canonKey(name)?'on':''}">${esc(k)}</button>`).join('')}</div>
+ <div class="seg healthseg">${[['dashboard','📈 Growth'],['vaccines','💉 Vaccines'],['milestones','🌟 Milestones']].map(x=>`<button type="button" data-growth-view="${x[0]}" class="${growthView===x[0]?'on':''}">${x[1]}</button>`).join('')}</div>`;
+ if(growthView==='vaccines'||growthView==='milestones'){
+  const kind=growthView,items=growthCheckList(kind,name)
+   .sort((a,b)=>(a.done?1:0)-(b.done?1:0)||((a.ageMonths||0)-(b.ageMonths||0)));
+  return `<div class="settingsbox healthbox">${head}
+  <h3>${kind==='vaccines'?'💉 Vaccination — '+esc(name):'🌟 Milestones — '+esc(name)}</h3>
+  <p class="hint">${kind==='vaccines'?'India NIS/IAP checklist. Reminder shows 7 days before due date. Exact vaccine and date — confirm with your pediatrician.':'Tick each milestone when your child does it. Every child grows at their own pace — ask your pediatrician if worried.'}</p>
+  ${items.length?'':`<div class="privacywarn">No checklist yet for ${esc(name)}.</div>
+   <button type="button" class="primary" id="growthSetupCheck">${kind==='vaccines'?'Set up vaccination schedule':'Set up milestone checklist'}</button>`}
+  <div>${items.map(x=>{const n=x.dueDate?daysTo(x.dueDate):null;
+   return `<div class="row docrow ${x.done?'done':''}"><button type="button" class="rowmain" data-growth-toggle="${kind}:${esc(x.id)}"><span>${x.done?'✅':'⬜'} ${esc(x.name)}<small>${esc([x.ageLabel,x.dueDate?'due '+fmtDate(x.dueDate):'',n!==null&&!x.done?(n<0?'overdue':n===0?'due today':'in '+n+' days'):'',x.done&&x.doneDate?'done '+fmtDate(x.doneDate):'',x.note].filter(Boolean).join(' · '))}</small></span><em>${x.done?'Done':'Tap done'}</em></button>${actBtns(kind,x.id)}</div>`}).join('')}</div>
+  <div class="healthbtns"><button type="button" class="ghost" data-add="${kind}">+ Add ${kind==='vaccines'?'vaccine':'milestone'}</button>
+  ${items.length?'<button type="button" class="ghost" id="growthSetupCheck">Add missing checklist items</button>':''}</div></div>`}
+ if(!list.length)return `<div class="settingsbox healthbox healthEmpty">${head}
+ <h3>📈 No growth data yet — ${esc(name)}</h3>
+ <p class="hint">Add the first monthly measurement: height, weight and head size. ${prof.dob?'':'Date of birth is not saved — add it in the form for WHO percentile.'}</p>
+ <button type="button" class="primary" id="growthAddBtn">Add first measurement</button>
+ <button type="button" class="ghost" id="growthSetupVaccines">Set up vaccination schedule</button></div>`;
+ return `<div class="settingsbox healthbox">${head}
+ <div class="healthhead"><b>📈 ${esc(name)}${ageM!==null?' · '+esc(growthAgeLabel(ageM)):''}</b><span>${esc(healthMonthLabel(String(latest.date).slice(0,7)))}</span></div>
+ ${vacDue.length?`<p class="privacywarn">💉 ${vacDue.length} vaccine(s) due soon: ${esc(vacDue.map(v=>v.name).join(', '))}</p>`:''}
+ ${!prof.dob||!prof.sex?'<p class="privacywarn">Add date of birth and boy/girl in Add measurement to see WHO percentile.</p>':''}
+ <div class="healthcards growthcards">
+ <div class="healthmetric"><span>📏 Height</span><b>${growthFmt(latest.heightCm,'cm')}</b><small>${pctH?Math.round(pctH.pct)+'th percentile · ':''}${esc(growthDiff(latest,prev,'heightCm','cm'))}</small></div>
+ <div class="healthmetric"><span>⚖️ Weight</span><b>${growthFmt(latest.weightKg,'kg')}</b><small>${pctW?Math.round(pctW.pct)+'th percentile · ':''}${esc(growthDiff(latest,prev,'weightKg','kg'))}</small></div>
+ <div class="healthmetric"><span>BMI</span><b>${bmi?bmi.toFixed(1):'—'}</b><small>auto from height + weight</small></div>
+ <div class="healthmetric"><span>🧠 Head</span><b>${growthFmt(latest.headCm,'cm')}</b><small>${esc(growthDiff(latest,prev,'headCm','cm'))}</small></div></div>
+ <div class="seg healthseg">${[['weight','⚖️ Weight chart'],['height','📏 Height chart']].map(x=>`<button type="button" data-growth-metric="${x[0]}" class="${growthMetric===x[0]?'on':''}">${x[1]}</button>`).join('')}</div>
+ ${growthChartHtml(name,growthMetric)}
+ <div class="healthbtns"><button type="button" class="primary" id="growthAddBtn">+ Add monthly measurement</button>
+ <button type="button" class="ghost" id="growthReportBtn">🩺 Doctor report — print / share / download</button></div>
+ <h3>Measurement history</h3><div>${[...list].reverse().map(e=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="growth" data-edit-id="${esc(e.id)}"><span>📈 ${esc(healthMonthLabel(String(e.date).slice(0,7)))}<small>${esc([fmtDate(e.date),e.heightCm?e.heightCm+' cm':'',e.weightKg?e.weightKg+' kg':'',e.headCm?'head '+e.headCm+' cm':'',e.note].filter(Boolean).join(' · '))}</small></span><em>›</em></button><span class="docactions">${docLink(e)?`<a class="docbtn" href="${esc(docLink(e))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('growth',e.id)}</span></div>`).join('')}</div></div>`}
+const growthScreenHtml=()=>`<button type="button" class="ghost" id="growthBack">‹ Medical</button>`+growthDashboardHtml();
+function growthReportText(name){const prof=growthProfile(name),list=growthEntries(name);
+ const lines=['Family One — Child Growth Report','Child: '+name,
+  prof.dob?'Date of birth: '+fmtDate(prof.dob):'','Generated: '+new Date().toLocaleString('en-IN'),'',
+  'Measurements (monthly):'];
+ for(const e of list){const age=growthAgeMonths(prof.dob,e.date);
+  const pw=growthPercentile('weight',prof.sex,age,e.weightKg),ph=growthPercentile('height',prof.sex,age,e.heightCm);
+  lines.push([fmtDate(e.date),age!==null?'age '+growthAgeLabel(age):'',
+   e.heightCm?'height '+e.heightCm+' cm'+(ph?' ('+Math.round(ph.pct)+'th %ile)':''):'',
+   e.weightKg?'weight '+e.weightKg+' kg'+(pw?' ('+Math.round(pw.pct)+'th %ile)':''):'',
+   e.headCm?'head '+e.headCm+' cm':'',growthBmi(e)?'BMI '+growthBmi(e).toFixed(1):'',e.note||'']
+   .filter(Boolean).join(' · '))}
+ const vac=growthCheckList('vaccines',name);
+ if(vac.length){lines.push('','Vaccines:');
+  vac.forEach(v=>lines.push((v.done?'✓ ':'○ ')+v.name+(v.doneDate?' — '+fmtDate(v.doneDate):v.dueDate?' — due '+fmtDate(v.dueDate):'')))}
+ const ms=growthCheckList('milestones',name).filter(x=>x.done);
+ if(ms.length){lines.push('','Milestones achieved:');ms.forEach(x=>lines.push('✓ '+x.name+(x.doneDate?' — '+fmtDate(x.doneDate):'')))}
+ lines.push('','Percentile: WHO Child Growth Standards 0–5 years. Doctor advice is final.');
+ return lines.filter(x=>x!==undefined).join('\n')}
+function openGrowthReport(){const name=growthChild();if(!name)return toast('Add a child first');
+ const text=growthReportText(name),sheet=document.getElementById('sheet');
+ sheet.innerHTML=`<div class="panel printpanel"><h2 class="noprint">🩺 Doctor report — ${esc(name)}</h2>
+ <div class="printarea"><pre class="growthreport">${esc(text)}</pre></div>
+ <div class="sheetfoot noprint"><button type="button" class="primary" id="growthPrint">🖨️ Print</button>
+ <button type="button" class="ghost" id="growthShare">↗ Share</button>
+ <button type="button" class="ghost" id="growthDownload">⬇ Download</button>
+ <button type="button" class="ghost" id="growthReportClose">Close</button></div></div>`;
+ sheet.hidden=false;document.body.classList.add('sheetopen');
+ const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
+ document.getElementById('growthReportClose').onclick=close;
+ document.getElementById('growthPrint').onclick=()=>{toast('Opening print…');setTimeout(()=>window.print(),350)};
+ document.getElementById('growthShare').onclick=async()=>{
+  if(navigator.share){try{await navigator.share({title:'Child Growth Report — '+name,text});toast('Shared ✓');return}
+   catch(e){if(e&&e.name==='AbortError')return}}
+  if(await copyText(text))toast('Report copied — paste to share ✓');else toast('Copy failed')};
+ document.getElementById('growthDownload').onclick=()=>{
+  const blob=new Blob([text],{type:'text/plain;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='growth-report-'+name.replace(/[^a-z0-9]+/gi,'-')+'.txt';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast('Report downloaded ✓')}}
+function bindGrowth(){const go=()=>{screen='growth';render();scrollTo(0,0)};
+ const hc=document.getElementById('growthHomeCard');if(hc)hc.onclick=()=>growthChildren().length?go():(screen='family',render(),scrollTo(0,0));
+ const mc=document.getElementById('growthMedicalCard');if(mc)mc.onclick=go;
+ const back=document.getElementById('growthBack');if(back)back.onclick=()=>{screen='medical';render();scrollTo(0,0)};
+ document.querySelectorAll('[data-growth-child]').forEach(b=>b.onclick=()=>{
+  growthSettings().child=b.dataset.growthChild;saveLocal();render()});
+ document.querySelectorAll('[data-growth-view]').forEach(b=>b.onclick=()=>{growthView=b.dataset.growthView;render()});
+ document.querySelectorAll('[data-growth-metric]').forEach(b=>b.onclick=()=>{growthMetric=b.dataset.growthMetric;render()});
+ const add=document.getElementById('growthAddBtn');
+ if(add)add.onclick=()=>openAdd('growth',null,growthChild());
+ const ac=document.getElementById('growthAddChild');
+ if(ac)ac.onclick=()=>openAdd('people');
+ const rep=document.getElementById('growthReportBtn');if(rep)rep.onclick=openGrowthReport;
+ const setup=kind=>{const name=growthChild();if(!name)return;
+  const n=growthSetupChecklist(kind,name);save();growthView=kind;render();
+  toast(n?n+' checklist item(s) added ✓':'Checklist already complete ✓')};
+ const sc=document.getElementById('growthSetupCheck');
+ if(sc)sc.onclick=()=>setup(growthView==='milestones'?'milestones':'vaccines');
+ const sv=document.getElementById('growthSetupVaccines');
+ if(sv)sv.onclick=()=>setup('vaccines');
+ document.querySelectorAll('[data-growth-toggle]').forEach(b=>b.onclick=()=>{
+  const[kind,id]=b.dataset.growthToggle.split(':');
+  const x=(db[kind]||[]).find(y=>y.id===id);if(!x)return;
+  x.done=!x.done;x.doneDate=x.done?localToday():'';x.updatedAt=Date.now();
+  save();render();toast(x.done?'Done ✓ '+x.name:'Marked not done')})}
+
+const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['health','❤️','Health Sync'],['growth','📈','Child Growth'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
 // v42 Design C: selected month for Money card (default current month, local/IST on phone)
@@ -1215,6 +1455,7 @@ function render(){
    ${installPrompt?'<button type="button" class="primary" id="installNow">Install app</button>':''}</div>`:''}
   ${reminderSlidesHtml(remSlides)}
   ${healthHomeCardHtml()}
+  ${growthHomeCardHtml()}
   <h3 class="allcards">All cards</h3>
   <div class="cards">
   ${card('money','💰','Money',`<span class="${balCls(t.b)}">Balance ${signedFmt(t.b)}</span>`,`This month: <span class="pos">in +${fmt(mt.i)}</span> · <span class="neg">out −${fmt(mt.e)}</span>`)}
@@ -1222,13 +1463,13 @@ function render(){
   ${card('settings','🔄','Family Sync',esc(syncHomeLine()),syncState.familyId?(syncState.role==='master'?'👑 You are master admin':'Member · only master can delete'):'Tap to sign in / join family')}
   ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
-  ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',((db.health||[]).some(x=>x&&(x.metric==='steps'||x.metric==='weight'))?'Health synced ✓ · ':'')+(db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record'))}
+  ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',((db.health||[]).some(x=>x&&(x.metric==='steps'||x.metric==='weight'))?'Health synced ✓ · ':'')+((db.growth||[]).length?'Growth updated ✓ · ':'')+(db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record'))}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
   ${(db.sections||[]).map(sec=>{const l=customList(sec.id);
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v45 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v46 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const ym=selMonth(),mt=monthTotalsFor(ym);
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
@@ -1299,8 +1540,9 @@ function render(){
  <p class="hint">Tap a reminder to mark it done. ${db.reminders.filter(r=>!r.done).length} pending. Use 📅 Calendar for a reliable phone-calendar reminder (best on iPhone).</p>`+
   '<div id="remList">'+rows(sorted,r=>`<div class="row docrow ${r.done?'done':''}" data-member="${esc(canonKey(r.assignee||r.member||'Family'))}" data-search="${esc(searchText(r.name,r.assignee,r.member,r.note,r.date,r.time))}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet — tap Add above')+'<div class="row empty" id="remNoMatch" hidden>No reminder matches — try another name or person.</div></div>'}
  if(screen==='health'){h=healthScreenHtml()}
+ if(screen==='growth'){h=growthScreenHtml()}
  if(screen==='medical'){const medMembers=[...new Set(db.medical.map(medMember).filter(Boolean))];
-  h=healthDashboardHtml()+`<button class="primary" data-add="medical">+ Add medical record</button>
+  h=healthDashboardHtml()+growthMedicalHtml()+`<button class="primary" data-add="medical">+ Add medical record</button>
  <p class="hint">Doctor visit, medicine, next visit and prescription/report — all in one record.</p><p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details here.</p>
  ${filterChips(filterOpts(db.medical.map(m=>medMember(m)||'Family')),medFilter,'data-med-filter')}
  ${db.medical.length?`<input id="medSearch" type="search" placeholder="🔍 Search medical — problem, person, doctor, medicine, file…" aria-label="Search medical records" value="${esc(searchQ.medical||'')}">`:''}<div id="medList">`+
@@ -1344,6 +1586,7 @@ function render(){
   <div class="quickgrid memberquick">${[['docs','📁','Add document'],['medical','🏥','Add medical'],...(showSchool?[['school','🎒','Add school'],['homework','📚','Add homework']]:[]),['reminders','🔔','Add reminder'],['money','💰','Add money']].map(x=>`<button type="button" class="quickbtn" data-quick-person="${x[0]}" data-prefill="${esc(prefill)}"><span>${x[1]}</span>${x[2]}</button>`).join('')}</div>`
   +sec('docs','📁','Documents',rel.docs,docRow,'No documents for '+esc(person.name)+' yet — tap Add document above')
   +sec('medical','🏥','Medical records',rel.medical,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet')
+  +(showSchool?sec('growth','📈','Child growth',rel.growth||[],g=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="growth" data-edit-id="${esc(g.id)}"><span>📈 ${esc(g.name||'Measurement')}<small>${esc([g.date?fmtDate(g.date):'',g.heightCm?g.heightCm+' cm':'',g.weightKg?g.weightKg+' kg':''].filter(Boolean).join(' · '))}</small></span><em>›</em></button>${actBtns('growth',g.id)}</div>`,'No growth measurements yet'):'')
   +(showSchool?sec('school','🎒','School records',rel.school,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school records yet')
   +sec('homework','📚','Homework',[...rel.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),x=>`<div class="row ${x.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(x.id)}"><span>${x.done?'✅':'📚'} ${esc(x.task||x.name)}<small>${esc(hwSub(x))}</small></span><em>${x.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(x)?`<a class="smallbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',x.id)}</span></div>`,'No homework yet'):'')
   +sec('reminders','🔔','Reminders',[...rel.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet')
@@ -1436,16 +1679,16 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v45</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v46</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
  <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
  ${installPrompt&&!isStandalone()?'<button type="button" class="primary" id="installNow2">Install app</button>':''}
- <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${(db.health||[]).length} health · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
+ <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${(db.health||[]).length} health · ${(db.growth||[]).length} growth · ${(db.vaccines||[]).length} vaccines · ${(db.milestones||[]).length} milestones · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v45</p></div>`}
+ <p class="footer">Family One v46</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash.filter(t=>!(t.kind==='health'&&t.item&&!['steps','weight'].includes(t.item.metric))),t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1457,6 +1700,7 @@ function render(){
    <button data-go="family" class="${screen==='family'?'on':''}">👨‍👩‍👧<span>Family</span></button>`;
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{screen=b.dataset.go;render();scrollTo(0,0)});
  bindHealth();
+ bindGrowth();
  bindReminderSlides();
  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{selectedSectionId=b.dataset.section;customOwnerFilter='All';screen='custom';render();scrollTo(0,0)});
  document.querySelectorAll('[data-add-section]').forEach(b=>b.onclick=()=>openAddSection());
@@ -1761,7 +2005,7 @@ function openAdd(kind,editId,prefill){
  const editing=editId?listForKind(kind).find(x=>x.id===editId):null;
  const isCustom=String(kind).startsWith('custom:'),customSec=isCustom?sectionById(kind.slice(7)):null;
  let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
- const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',homework:'Add homework',bills:'Add bill / EMI',health:'Add health entry'};
+ const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',homework:'Add homework',bills:'Add bill / EMI',health:'Add health entry',growth:'Add growth measurement',vaccines:'Add vaccine',milestones:'Add milestone'};
  sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${isCustom?esc(customSec?customSec.name:'record'):titles[kind].replace(/^Add /,'')}</h2>
  ${kind==='money'?`<div class="seg"><button id="segE" class="${type==='expense'?'on':''}">Expense</button><button id="segI" class="${type==='income'?'on':''}">Income</button></div>
  <label id="fCatLabel">${type==='income'?'Income category':'Expense category'}</label>
@@ -1830,6 +2074,34 @@ function openAdd(kind,editId,prefill){
  <div id="fHealthMonthBox" hidden><label>Month (one weight per month)</label><input id="fHealthMonth" type="month" value="${editing?esc(String(editing.date||localToday()).slice(0,7)):localToday().slice(0,7)}"></div>
  <label>Note (optional)</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
  <p class="hint">Steps are daily. Weight is monthly — saving again for the same month updates that month's weight. Sync will not overwrite your manual correction.</p>`
+ :kind==='growth'?`<label>Child</label>${childSelect('fChild',editing?(editing.child||''):(prefill||growthChild()||'Harini'))}
+ <label>Date of birth (for WHO percentile)</label><input id="fGrowthDob" type="date" value="${esc(growthProfile(editing?editing.child:(prefill||growthChild())).dob||'')}">
+ <label>Boy / Girl (for WHO chart)</label><select id="fGrowthSex"><option value="">Select</option>${[['boy','Boy'],['girl','Girl']].map(x=>`<option value="${x[0]}" ${growthProfile(editing?editing.child:(prefill||growthChild())).sex===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>
+ <label>Measurement date</label><input id="fGrowthDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
+ <label>Height (cm)</label><input id="fGrowthHeight" type="number" inputmode="decimal" step="0.1" min="0" value="${editing?esc(editing.heightCm||''):''}" placeholder="e.g. 76.0">
+ <label>Weight (kg)</label><input id="fGrowthWeight" type="number" inputmode="decimal" step="0.1" min="0" value="${editing?esc(editing.weightKg||''):''}" placeholder="e.g. 9.6">
+ <label>Head circumference (cm, optional)</label><input id="fGrowthHead" type="number" inputmode="decimal" step="0.1" min="0" value="${editing?esc(editing.headCm||''):''}" placeholder="e.g. 46.0">
+ <p class="hint" id="fGrowthBmi"></p>
+ <p class="hint big-hint">Photo / doctor report (optional): choose from phone to upload to Drive, or paste a Drive link below. One measurement per month — saving again for the same month updates it.</p>
+ ${editing&&docLink(editing)?`<p class="fileinfo">📎 Saved attachment: ${esc(editing.fileName||'Open link')} — <a href="${esc(docLink(editing))}" target="_blank" rel="noopener" style="color:#f2c14e">Open</a>. Choosing a new file replaces it.</p>`:''}
+ <div class="uploadgrid">
+ <label class="uploadbtn" for="fFile" id="docPick">📁<b>Choose file</b><small>Report / photo</small></label>
+ <label class="uploadbtn" for="fCamera" id="docCamera">📷<b>Take photo</b><small>Use camera now</small></label></div>
+ <input class="fileinput" id="fFile" type="file" accept="*/*">
+ <input class="fileinput" id="fCamera" type="file" accept="image/*" capture="environment">
+ <p id="fFileInfo" class="fileinfo" role="status" aria-live="polite">No file chosen. You can save without an attachment.</p>
+ <button type="button" class="ghost" id="fFileRemove" hidden>Remove chosen file</button>
+ <label>Or paste Google Drive link (optional)</label>
+ <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
+ <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
+ <p id="docStatus" role="status" aria-live="polite" class="hint"></p>`
+ :kind==='vaccines'||kind==='milestones'?`<label>Child</label>${childSelect('fChild',editing?(editing.child||''):(prefill||growthChild()||'Harini'))}
+ <label>${kind==='vaccines'?'Vaccine name':'Milestone'}</label><input id="fName" value="${editing?esc(editing.name||''):''}" placeholder="${kind==='vaccines'?'e.g. MR-1':'e.g. Walks alone'}">
+ <label>Age</label><input id="fGrowthAgeLabel" value="${editing?esc(editing.ageLabel||''):''}" placeholder="e.g. 9 months">
+ ${kind==='vaccines'?`<label>Due date</label><input id="fGrowthDue" type="date" value="${editing?esc(editing.dueDate||''):''}">`:''}
+ <label class="toggle"><input type="checkbox" id="fGrowthDone" ${editing&&editing.done?'checked':''}> Done</label>
+ <label>Done date</label><input id="fGrowthDoneDate" type="date" value="${editing?esc(editing.doneDate||''):''}">
+ <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>`
  :kind==='medical'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):(prefill||'Family'))}
  <label>Title / reason</label><input id="fName" value="${editing?esc(medTitle(editing)):''}" placeholder="e.g. Fever — doctor visit">
  <label>Date</label><input id="fMedDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
@@ -1897,6 +2169,15 @@ function openAdd(kind,editId,prefill){
  sheet.hidden=false;document.body.classList.add('sheetopen');const panel=sheet.querySelector('.panel');if(panel)panel.scrollTop=0;prepareDrive();
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('fCancel').onclick=close;
+ if(kind==='growth'){const updBmi=()=>{const h=+document.getElementById('fGrowthHeight').value,w=+document.getElementById('fGrowthWeight').value;
+   const el=document.getElementById('fGrowthBmi');
+   if(el)el.textContent=(h>0&&w>0)?'BMI auto: '+(w/Math.pow(h/100,2)).toFixed(1):''};
+  document.getElementById('fGrowthHeight').oninput=updBmi;
+  document.getElementById('fGrowthWeight').oninput=updBmi;updBmi();
+  const cs=document.getElementById('fChild');
+  if(cs)cs.addEventListener('change',()=>{const prof=growthProfile(memberValue('fChild'));
+   document.getElementById('fGrowthDob').value=prof.dob||'';
+   document.getElementById('fGrowthSex').value=prof.sex||''})}
  if(kind==='health'){const ms=document.getElementById('fHealthMetric');
   const syncHealthForm=()=>{const monthly=ms.value==='weight';
    document.getElementById('fHealthValueLabel').textContent='Value ('+HEALTH_METRICS[ms.value].unit+(monthly?' · monthly':' · daily')+')';
@@ -1931,7 +2212,7 @@ function openAdd(kind,editId,prefill){
    sel.onchange=()=>{cust.hidden=sel.value!=='Other';if(!cust.hidden)cust.focus()}}});
  if(isCustom){const os=document.getElementById('fOwner'),oc=document.getElementById('fOwnerCustom');
   if(os&&oc)os.onchange=()=>{oc.hidden=os.value!=='Other';if(!oc.hidden)oc.focus()}}
- if(kind==='docs'||kind==='medical'||kind==='school'||isCustom){
+ if(kind==='docs'||kind==='medical'||kind==='school'||kind==='growth'||isCustom){
   const fi=document.getElementById('fFile'),fc=document.getElementById('fCamera'),
    info=document.getElementById('fFileInfo'),rm=document.getElementById('fFileRemove'),
    saveBtn=document.getElementById('fSave');
@@ -1939,7 +2220,7 @@ function openAdd(kind,editId,prefill){
    info.textContent=chosenFile?('Chosen: '+chosenFile.name+' ('+fmtSize(chosenFile.size)+') — will upload to your Google Drive.')
     :'No file chosen. PDF, photo or any file from your phone.';
    rm.hidden=!chosenFile;
-   saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':(kind==='medical'?'Save medical record':kind==='school'?'Save school note':isCustom?'Save record':'Save document');
+   saveBtn.textContent=chosenFile?'☁️ Upload to Drive & Save':(kind==='medical'?'Save medical record':kind==='school'?'Save school note':kind==='growth'?'Save measurement':isCustom?'Save record':'Save document');
    const nm=document.getElementById('fName');
    if(kind==='docs'&&chosenFile&&!nm.value.trim())nm.value=chosenFile.name.replace(/\.[^.]+$/,'')};
   if(kind==='docs'){
@@ -1956,7 +2237,72 @@ function openAdd(kind,editId,prefill){
   document.getElementById('docCamera').addEventListener('click',()=>{fc.value='';info.textContent='Opening camera… take photo.';st.textContent=''});
   fi.onchange=()=>setFile(fi.files[0]);fc.onchange=()=>setFile(fc.files[0]);
   rm.onclick=()=>{fi.value='';fc.value='';setFile(null)};
-  saveBtn.textContent=kind==='medical'?'Save medical record':kind==='school'?'Save school note':isCustom?'Save record':'Save document'}
+  saveBtn.textContent=kind==='medical'?'Save medical record':kind==='school'?'Save school note':kind==='growth'?'Save measurement':isCustom?'Save record':'Save document'}
+ function saveGrowthCheck(kind){
+  const name=document.getElementById('fName').value.trim();
+  if(!name)return toast(kind==='vaccines'?'Enter vaccine name':'Enter milestone');
+  const done=document.getElementById('fGrowthDone').checked;
+  const vals={name,child:memberValue('fChild'),
+   ageLabel:document.getElementById('fGrowthAgeLabel').value.trim(),
+   dueDate:kind==='vaccines'?(document.getElementById('fGrowthDue').value||''):'',
+   done,doneDate:done?(document.getElementById('fGrowthDoneDate').value||localToday()):'',
+   note:document.getElementById('fNote').value.trim(),updatedAt:Date.now()};
+  if(!vals.child)return toast('Select child');
+  if(editing)Object.assign(editing,vals);
+  else db[kind].push({id:uid(),...vals,createdAt:Date.now()});
+  growthSettings().child=vals.child;growthView=kind;
+  save();close();screen='growth';render();toast(editing?'Updated ✓':'Saved ✓')}
+ function saveGrowth(){
+  const child=memberValue('fChild');if(!child)return toast('Select child');
+  const date=document.getElementById('fGrowthDate').value||localToday();
+  const heightCm=+document.getElementById('fGrowthHeight').value||'';
+  const weightKg=+document.getElementById('fGrowthWeight').value||'';
+  const headCm=+document.getElementById('fGrowthHead').value||'';
+  if(!heightCm&&!weightKg)return toast('Enter height or weight');
+  if(heightCm&&(heightCm<20||heightCm>220))return toast('Check height in cm');
+  if(weightKg&&(weightKg<0.5||weightKg>150))return toast('Check weight in kg');
+  if(headCm&&(headCm<20||headCm>80))return toast('Check head size in cm');
+  const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
+  if(linkRaw&&!link)return toast('Enter a valid link');
+  const dob=document.getElementById('fGrowthDob').value||'';
+  const sex=document.getElementById('fGrowthSex').value||'';
+  const gs=growthSettings();gs.child=child;
+  gs.profiles[canonKey(child)]={name:child,dob,sex};
+  const person=(db.people||[]).find(p=>personMatches(p,child));
+  if(person&&dob&&!person.dob)person.dob=dob;
+  const vals={name:child+' growth — '+healthMonthLabel(date.slice(0,7)),child,date,
+   heightCm,weightKg,headCm,note:document.getElementById('fNote').value.trim(),updatedAt:Date.now()};
+  const finish=att=>{
+   const month=date.slice(0,7);
+   const existing=(db.growth||[]).find(x=>canonKey(x.child||'')===canonKey(child)&&String(x.date).slice(0,7)===month&&(!editing||x.id!==editing.id));
+   if(existing){Object.assign(existing,vals,att||{});
+    if(editing)db.growth=db.growth.filter(x=>x.id!==editing.id)}
+   else if(editing)Object.assign(editing,vals,att||{});
+   else db.growth.push({id:uid(),...vals,...(att||{}),createdAt:Date.now()});
+   save();close();screen='growth';growthView='dashboard';render();
+   toast(existing?'Monthly measurement updated ✓':'Growth measurement saved ✓')};
+  if(!chosenFile){
+   if(editing&&link!==docLink(editing))
+    finish({link,driveLink:link,driveFileId:parseDriveId(link)||'',fileName:link?editing.fileName||'':''});
+   else finish(editing?{}:{link,driveLink:link,driveFileId:parseDriveId(link)||''});
+   return}
+  const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
+  btn.disabled=true;btn.textContent='Opening Google sign-in…';
+  status.textContent='Opening Google sign-in… choose your account.';
+  let tokenPromise;
+  try{tokenPromise=ensureTokenFromTap()}
+  catch(e){btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   status.textContent='Google sign-in is ready now. Tap Upload again.';return}
+  tokenPromise.then(async()=>{
+   btn.textContent='Uploading to Google Drive…';
+   status.textContent='Uploading '+chosenFile.name+' to your Google Drive…';
+   const meta=await uploadDocumentToDrive(chosenFile);
+   finish({link:meta.webViewLink||link,driveLink:meta.webViewLink||'',driveFileId:meta.id,
+    fileName:meta.name||chosenFile.name,mimeType:meta.mimeType||chosenFile.type||'',
+    size:+meta.size||chosenFile.size||0,uploadedAt:Date.now()})})
+  .catch(e=>{btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save';
+   status.textContent=friendlyDriveError(e)+' Tap Upload to retry, or remove the file and save without attachment.';
+   toast('Upload failed')})}
  function saveDocument(){
   const nameEl=document.getElementById('fName');
   let name=nameEl.value.trim();
@@ -2137,6 +2483,8 @@ function openAdd(kind,editId,prefill){
     if(ex)Object.assign(ex,vals,{source:ex.externalId?'Manual correction':'Manual',manualCorrected:!!ex.externalId});
     else db.health.push({id:uid(),...vals,createdAt:Date.now()})}
    healthSettings().member=member;save();close();screen='health';healthView='dashboard';render();toast(metric==='weight'?'Monthly weight saved ✓':'Health entry saved ✓');return}
+  if(kind==='growth'){saveGrowth();return}
+  if(kind==='vaccines'||kind==='milestones'){saveGrowthCheck(kind);return}
   if(kind==='docs'){saveDocument();return}
   if(kind==='medical'){saveMedical();return}
   if(kind==='school'){saveSchool();return}
@@ -2212,7 +2560,7 @@ function openAddSection(){
 function openQuickAdd(){
  const sheet=document.getElementById('sheet');
  const opts=[['money','💰','Money — income / expense'],['bills','🧾','Bill / EMI due date'],['docs','📁','Document'],['reminders','🔔','Reminder'],
-  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['health','❤️','Health entry'],['school','🎒','School note'],['homework','📚','Homework'],
+  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['health','❤️','Health entry'],['growth','📈','Child growth measurement'],['school','🎒','School note'],['homework','📚','Homework'],
   ...(db.sections||[]).map(sec=>['custom:'+sec.id,sec.icon||'📂',sec.name]),
   ['__newsection','➕','New section']];
  sheet.innerHTML=`<div class="panel"><h2>Add…</h2><div class="quickgrid">
@@ -2662,7 +3010,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:45,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:46,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2697,7 +3045,14 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=45;
+ if(incoming.settings&&incoming.settings.growth&&typeof incoming.settings.growth==='object'){
+  if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
+  const lp=db.settings.growth.profiles||{},ip=(incoming.settings.growth.profiles||{});
+  db.settings.growth.profiles={...ip,...lp};
+  for(const k of Object.keys(ip))db.settings.growth.profiles[k]={...ip[k],...(lp[k]||{})};
+  if(!db.settings.growth.child)db.settings.growth.child=incoming.settings.growth.child||''}
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=46;
+ for(const k of ['growth','vaccines','milestones'])if(!Array.isArray(db[k]))db[k]=[];
  if(!Array.isArray(db.health))db.health=[];
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
@@ -3537,6 +3892,7 @@ async function syncTransactions(opts={}){
   return false;
  }finally{txnSyncBusy=false;refreshTxnSyncUI()}}
 window.FamilyOneHealth={healthFor,healthWeightForMonth,healthMonthlyWeights,healthFmt,healthSettings,healthEntries,getDb:()=>db};
+window.FamilyOneGrowth={growthPercentile,whoValueAt,growthEntries,growthChildren,growthProfile,growthSetupChecklist,getDb:()=>db};
 window.FamilyOneTxnSync={syncTransactions,mergeInboxRecords,ensureTxnInboxFile,
  getState:()=>({state:txnSyncState,enabled:db.settings.txnAutoSyncEnabled,inboxFileId:driveState.inboxFileId,
   lastInboxSyncAt:driveState.lastInboxSyncAt,lastInboxResult:driveState.lastInboxResult,

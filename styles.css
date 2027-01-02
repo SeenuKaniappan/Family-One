@@ -266,3 +266,16 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .weightchart{height:118px}.weightchart .healthbar i{background:linear-gradient(#7dffc4,#2fbf9b)}
 .healthhistory{margin-top:8px}.healthhistory .row{display:flex;justify-content:space-between;gap:10px;padding:10px 4px;border-bottom:1px solid #1d5a50}
 .healthhistory .row small{display:block;color:#9fd8c9;margin-top:2px}.healthhistory em{font-style:normal;color:#f2c14e;font-weight:900;white-space:nowrap}
+
+/* v46 Child Growth */
+.growthcard{margin-bottom:14px}
+.growthcards{grid-template-columns:1fr 1fr}
+.growthchart{width:100%;height:auto;background:#06231f;border:1px solid #1d5a50;border-radius:14px;padding:6px;box-sizing:border-box}
+.gaxis{stroke:#1d5a50;stroke-width:1}
+.gline{fill:none;stroke:#5f8f83;stroke-width:1.5;stroke-dasharray:4 3}
+.gline.gmid{stroke:#9fd8c9;stroke-dasharray:none}
+.gchild{fill:none;stroke:#f2c14e;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+.gdot{fill:#f2c14e;stroke:#06231f;stroke-width:1.5}
+.glabel{fill:#9fd8c9;font-size:10px}
+.growthreport{white-space:pre-wrap;font:inherit;line-height:1.55;color:#123}
+@media print{.growthreport{color:#000}}
