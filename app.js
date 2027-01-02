@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=46; // v46: Child Growth tracker (WHO 0-5 percentile, vaccines, milestones); v45 data preserved
+const APP_VERSION=47; // v47: Photos & Memories (Masonry Collage); v46 data preserved
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -13,7 +13,7 @@ function versionBadgeHtml(){const st=(updateInfo&&updateInfo.version>APP_VERSION
 function refreshVersionBadge(){const b=document.getElementById('versionBadge');if(!b)return;
  const st=(updateInfo&&updateInfo.version>APP_VERSION)?'update':updateCheckState;
  b.className='versionbadge '+st;b.textContent=versionBadgeText();b.setAttribute('aria-label',versionBadgeText())}
-const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','health','growth','vaccines','milestones','trash'];
+const COLLECTIONS=['money','people','docs','reminders','medical','school','homework','bills','health','growth','vaccines','milestones','memories','trash'];
 // v31: Allow Drive folder access (drive.metadata.readonly + drive.file) so manually created Drive folders sync.
 // v29: Drive-to-app sync (Family One subfolders=sections, files=records by Drive id).
 // v28: compact Home slider without gold progress line (auto-rotate kept).
@@ -67,10 +67,10 @@ const DOC_TYPES=['Aadhaar','PAN','Driving Licence','Passport','Voter ID','Ration
 // records (timestamp uids) are always preserved.
 const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
-reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],trash:[]};
+reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],memories:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:46,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0},growth:{child:'',profiles:{}}},money:[],people:[],
-docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],trash:[],
+const emptyDb=()=>({version:47,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0},growth:{child:'',profiles:{}}},money:[],people:[],
+docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],memories:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
 let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch{db=null}
@@ -99,10 +99,10 @@ db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
 if(!Array.isArray(db.health))db.health=[];
 if(!db.settings.healthSync||typeof db.settings.healthSync!=='object')db.settings.healthSync={enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0};
-for(const k of ['growth','vaccines','milestones'])if(!Array.isArray(db[k]))db[k]=[];
+for(const k of ['growth','vaccines','milestones','memories'])if(!Array.isArray(db[k]))db[k]=[];
 if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
 if(!db.settings.growth.profiles||typeof db.settings.growth.profiles!=='object')db.settings.growth.profiles={};
-db.version=46;
+db.version=47;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -134,7 +134,7 @@ function ensureSection(name,icon){const clean=String(name||'').trim().slice(0,40
  db.sections.push(sec);db.custom[id]=[];return{sec,created:true}}
 function customRecordCount(){return Object.values(db.custom||{}).reduce((a,l)=>a+(Array.isArray(l)?l.length:0),0)}
 const SYNC_KEY='familyOneSyncV1',SYNC_META_KEY='familyOneSyncMetaV1';
-const SYNC_COLLECTIONS=['people','docs','medical','school','homework','money','bills','reminders','health','growth','vaccines','milestones','sections','custom'];
+const SYNC_COLLECTIONS=['people','docs','medical','school','homework','money','bills','reminders','health','growth','vaccines','milestones','memories','sections','custom'];
 const FIREBASE_CONFIG={apiKey:'AIzaSyBlzGkgmxHPPrbsHdEIbSQt2UJo4qHwB0I',
  authDomain:'family-one-seenu.firebaseapp.com',projectId:'family-one-seenu',
  storageBucket:'family-one-seenu.firebasestorage.app',messagingSenderId:'924187629946',
@@ -1006,6 +1006,7 @@ function relatedFor(person){
   growth:byField(db.growth||[],['child','member']),
   vaccines:byField(db.vaccines||[],['child','member']),
   milestones:byField(db.milestones||[],['child','member']),
+  memories:(db.memories||[]).filter(m=>memPeople(m).some(x=>personMatches(person,x))),
   bills:db.bills.filter(b=>personMatches(person,b.owner)||personMatches(person,b.member)||textMatchesPerson(person,b.name,b.category)),
   money:db.money.filter(m=>personMatches(person,m.owner)||personMatches(person,m.member)||personMatches(person,m.person)||textMatchesPerson(person,m.name,m.category)),
   custom:(db.sections||[]).map(sec=>({sec,records:customList(sec.id)
@@ -1419,7 +1420,213 @@ function bindGrowth(){const go=()=>{screen='growth';render();scrollTo(0,0)};
   x.done=!x.done;x.doneDate=x.done?localToday():'';x.updatedAt=Date.now();
   save();render();toast(x.done?'Done ✓ '+x.name:'Marked not done')})}
 
-const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['health','❤️','Health Sync'],['growth','📈','Child Growth'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
+
+// v47 Photos & Memories: Option C Masonry Collage thumbnails everywhere.
+// Originals stay in Google Drive (Family One / Memories); app/Firebase keep
+// only the Drive link + metadata + a small cached thumbnail. App delete
+// NEVER deletes the Drive original. No sample memories are seeded.
+let memMode='timeline',memPerson='All',memAlbum='All',memYear='All',memQ='',memCurrentIds=[];
+const MEM_ALBUMS=['Family','Birthdays','Trips','Festivals & Temple','School & Park','Baby Growth','Events','Other'];
+const memVisible=m=>!!m&&(canDelete()||m.shared!==false);
+const memAll=()=>[...(db.memories||[])].filter(memVisible)
+ .sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||(+b.createdAt||0)-(+a.createdAt||0));
+const memCaption=m=>String(m.caption||m.name||'Memory');
+const memPeople=m=>Array.isArray(m.people)?m.people.filter(Boolean):(m.people?[m.people]:[]);
+const memTags=m=>Array.isArray(m.tags)?m.tags.filter(Boolean):[];
+function memThumbSrc(m,big){
+ if(m.thumb&&/^data:image\//.test(m.thumb))return m.thumb;
+ const id=docDriveId(m);
+ if(id)return 'https://drive.google.com/thumbnail?id='+encodeURIComponent(id)+'&sz=w'+(big?1200:600);
+ const l=docLink(m);return /\.(jpe?g|png|gif|webp)(\?|$)/i.test(l)?l:''}
+const MEM_HEIGHTS=[190,130,230,150,260,140,200,120,240,160];
+function memTileHtml(m,i){
+ const src=memThumbSrc(m),ratio=(+m.thumbW>0&&+m.thumbH>0)?Math.min(1.7,Math.max(.55,m.thumbH/m.thumbW)):0;
+ const h=ratio?Math.round(165*ratio):MEM_HEIGHTS[i%MEM_HEIGHTS.length];
+ return `<button type="button" class="memtile${m.featured?' featured':''}" data-mem-open="${esc(m.id)}" aria-label="${esc(memCaption(m))}">
+  ${src?`<img src="${esc(src)}" alt="${esc(memCaption(m))}" loading="lazy" style="height:${h}px" onerror="this.outerHTML='<span class=&quot;memnoimg&quot; style=&quot;height:${h}px&quot;>📸</span>'">`
+       :`<span class="memnoimg" style="height:${h}px">📸</span>`}
+  ${m.featured?'<span class="memstar">⭐</span>':''}
+  <span class="memcap"><b>${esc(memCaption(m))}</b><small>${esc([m.date?fmtDate(m.date):'',m.place||''].filter(Boolean).join(' · '))}</small></span></button>`}
+function memOnThisDay(){
+ const today=localToday(),md=today.slice(5),yr=+today.slice(0,4);
+ return memAll().filter(m=>m.onThisDay!==false&&String(m.date||'').slice(5)===md&&+String(m.date).slice(0,4)<yr)}
+function memoriesHomeCardHtml(){
+ const list=memAll(),otd=memOnThisDay();
+ const albums=new Set(list.map(m=>m.album).filter(Boolean)).size;
+ memCurrentIds=list.map(m=>m.id);
+ return `<div class="healthcard memhomecard" id="memHomeCard">
+  <button type="button" class="memhomehead" data-go="memories"><span><b>📸 Photos &amp; Memories</b>
+  <small class="healthsub">${list.length?list.length+' photo'+(list.length>1?'s':'')+' · '+albums+' album'+(albums===1?'':'s'):'No memories yet — tap to add your first photo'}</small></span><em>Open ›</em></button>
+  ${list.length?`<div class="memmasonry memhome">${list.slice(0,6).map((m,i)=>memTileHtml(m,i)).join('')}</div>`:''}
+  ${otd.length?`<button type="button" class="memotd" data-mem-open="${esc(otd[0].id)}">🕰️ <b>On this day</b> · ${esc(memCaption(otd[0]))} — ${+localToday().slice(0,4)-+String(otd[0].date).slice(0,4)} year(s) ago${otd.length>1?' · '+otd.length+' photos':''} ›</button>`:''}
+ </div>`}
+function memFiltered(){
+ const q=memQ.trim().toLowerCase();
+ return memAll().filter(m=>{
+  if(memPerson!=='All'&&!memPeople(m).some(p=>canonKey(p)===canonKey(memPerson)))return false;
+  if(memAlbum!=='All'&&(m.album||'Family')!==memAlbum)return false;
+  if(memYear!=='All'&&String(m.date||'').slice(0,4)!==memYear)return false;
+  if(q&&!searchText(memCaption(m),m.place,m.album,memPeople(m),memTags(m),m.date,m.note).includes(q))return false;
+  return true})}
+function memoriesScreenHtml(){
+ const list=memAll(),filtered=memFiltered();
+ memCurrentIds=filtered.map(m=>m.id);
+ const people=[...new Set([...(db.people||[]).map(p=>p.name),...list.flatMap(memPeople)].filter(Boolean))];
+ const albums=[...new Set([...MEM_ALBUMS,...list.map(m=>m.album).filter(Boolean)])];
+ const years=[...new Set(list.map(m=>String(m.date||'').slice(0,4)).filter(y=>/^\d{4}$/.test(y)))].sort().reverse();
+ const chip=(attr,val,label,on)=>`<button type="button" class="chip ${on?'on':''}" ${attr}="${esc(val)}">${esc(label)}</button>`;
+ let body='';
+ if(!list.length){
+  body=`<div class="memempty"><span>📸</span><b>No memories yet</b>
+   <p>Your family photos, organised by album, person, event and year — with an “On this day” reminder.</p>
+   <button type="button" class="primary" data-add="memories">+ Add first memory</button>
+   <button type="button" class="ghost" id="memImportDrive">⬇️ Import from Drive folder</button></div>
+   <div class="settingsbox"><h3>🔒 How your photos are kept</h3>
+   <p>Original photos stay in <b>your Google Drive → Family One → Memories</b>. The app keeps only the Drive link, caption, date, people, tags, album and a small thumbnail for fast opening. Photos are never stored in Firebase.</p>
+   <p>Only invited family members can view shared memories. Only the master admin can delete. Deleting in the app <b>never</b> deletes the Drive original.</p></div>`;
+ }else if(memMode==='albums'){
+  const byAlbum={};list.forEach(m=>{const a=m.album||'Family';(byAlbum[a]=byAlbum[a]||[]).push(m)});
+  body=`<div class="memalbums">${Object.entries(byAlbum).sort((a,b)=>b[1].length-a[1].length).map(([a,ms])=>{
+   const src=memThumbSrc(ms[0]);
+   return `<button type="button" class="memalbum" data-mem-album="${esc(a)}">
+    ${src?`<img src="${esc(src)}" alt="${esc(a)}" loading="lazy" onerror="this.outerHTML='<span class=&quot;memnoimg&quot;>📁</span>'">`:'<span class="memnoimg">📁</span>'}
+    <span class="memcap"><b>${esc(a)}</b><small>${ms.length} photo${ms.length>1?'s':''}</small></span></button>`}).join('')}</div>`;
+ }else{
+  if(!filtered.length)body=`<div class="row empty">No memory matches — try another search or filter.</div>`;
+  else{const groups={};filtered.forEach(m=>{const k=String(m.date||'').slice(0,7)||'no-date';(groups[k]=groups[k]||[]).push(m)});
+   body=Object.keys(groups).sort().reverse().map(k=>{
+    const label=k==='no-date'?'No date':new Date(k+'-15T00:00:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'});
+    return `<h3>${esc(label)}</h3><div class="memmasonry">${groups[k].map((m,i)=>memTileHtml(m,i)).join('')}</div>`}).join('')}}
+ const otd=memOnThisDay();
+ return `<button class="primary" data-add="memories">+ Add memory</button>
+ ${otd.length&&list.length?`<button type="button" class="memotd" data-mem-open="${esc(otd[0].id)}">🕰️ <b>On this day</b> · ${esc(memCaption(otd[0]))} — ${+localToday().slice(0,4)-+String(otd[0].date).slice(0,4)} year(s) ago${otd.length>1?' · '+otd.length+' photos':''} ›</button>`:''}
+ ${list.length?`<input id="memSearch" type="search" placeholder="🔍 Search memories — caption, place, person, tag…" aria-label="Search memories" value="${esc(memQ)}">
+ <div class="chips wrapchips">${[['timeline','🕰️ Timeline'],['albums','📁 Albums'],['people','👨‍👩‍👧 People'],['events','🎉 Events'],['years','📅 Years']].map(x=>chip('data-mem-mode',x[0],x[1],memMode===x[0])).join('')}</div>
+ ${memMode==='people'?`<div class="chips wrapchips">${chip('data-mem-person','All','Everyone',memPerson==='All')}${people.map(p=>chip('data-mem-person',p,p,memPerson===p)).join('')}</div>`:''}
+ ${memMode==='events'?`<div class="chips wrapchips">${chip('data-mem-album','All','All events',memAlbum==='All')}${albums.map(a=>chip('data-mem-album',a,a,memAlbum===a)).join('')}</div>`:''}
+ ${memMode==='years'?`<div class="chips wrapchips">${chip('data-mem-year','All','All years',memYear==='All')}${years.map(y=>chip('data-mem-year',y,y,memYear===y)).join('')}</div>`:''}
+ ${(memPerson!=='All'||memAlbum!=='All'||memYear!=='All'||memQ)?`<p class="hint">${filtered.length} of ${list.length} memories <button type="button" class="smallbtn" id="memClearFilters">Clear filters</button></p>`:''}`:''}
+ ${body}
+ ${list.length?`<p class="hint">🔒 Originals in your Google Drive → Family One → Memories. App keeps link + thumbnail only. Only master can delete; app delete never deletes the Drive photo.</p>`:''}`}
+function openMemory(id){
+ const ids=memCurrentIds.length?memCurrentIds:memAll().map(m=>m.id);
+ let idx=Math.max(0,ids.indexOf(id));
+ const sheet=document.getElementById('sheet');
+ const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
+ const show=()=>{
+  const m=(db.memories||[]).find(x=>x.id===ids[idx]);
+  if(!m){close();render();return}
+  const src=memThumbSrc(m,true),link=docLink(m);
+  sheet.innerHTML=`<div class="panel memdetail"><h2>📸 ${esc(memCaption(m))}</h2>
+  <div class="memstage" id="memStage">${src?`<img src="${esc(src)}" alt="${esc(memCaption(m))}" onerror="this.outerHTML='<span class=&quot;memnoimg big&quot;>📸</span>'">`:'<span class="memnoimg big">📸</span>'}
+   ${m.featured?'<span class="memstar">⭐ Featured</span>':''}</div>
+  <div class="memnav"><button type="button" class="ghost" id="memPrev" ${idx<=0?'disabled':''}>‹ Prev</button>
+   <span>${idx+1} of ${ids.length}</span>
+   <button type="button" class="ghost" id="memNext" ${idx>=ids.length-1?'disabled':''}>Next ›</button></div>
+  <p class="memmeta">${esc([m.date?fmtDate(m.date):'',m.place?'📍 '+m.place:''].filter(Boolean).join(' · '))}</p>
+  ${memPeople(m).length?`<p class="memmeta">👨‍👩‍👧 ${memPeople(m).map(esc).join(' · ')}</p>`:''}
+  <p class="memmeta">📁 ${esc(m.album||'Family')}${memTags(m).length?' · '+memTags(m).map(t=>'#'+esc(t)).join(' '):''}</p>
+  ${m.note?`<p>${esc(m.note)}</p>`:''}
+  <div class="settingsbox"><p>☁️ Stored in: <b>Your Google Drive → Family One → Memories</b>${m.driveFileId?' ✓':link?' (link saved)':' (thumbnail only — add a Drive link or re-upload)'}</p>
+  <p>👀 Visible to: <b>${m.shared===false?'Only you (private)':'Family members you invited'}</b></p></div>
+  <div class="docactions memactions">
+   <button type="button" class="docbtn" id="memShare">↗ Share</button>
+   <button type="button" class="docbtn" id="memDownload">⬇ Download</button>
+   <button type="button" class="docbtn" id="memPrint">🖨️ Print</button>
+   <button type="button" class="docbtn" id="memFeature">${m.featured?'☆ Unfeature':'⭐ Feature'}</button>
+   <button type="button" class="docbtn" id="memEdit">✏️ Edit</button>
+   ${canDelete()?'<button type="button" class="docbtn danger" id="memDelete">🗑️ Delete</button>':'<span class="docbtn">🔒 Master only delete</span>'}
+  </div>
+  <div class="sheetfoot"><button type="button" class="ghost" id="memClose">Close</button></div></div>`;
+  sheet.hidden=false;document.body.classList.add('sheetopen');
+  document.getElementById('memClose').onclick=close;
+  const prev=document.getElementById('memPrev'),next=document.getElementById('memNext');
+  if(prev)prev.onclick=()=>{if(idx>0){idx--;show()}};
+  if(next)next.onclick=()=>{if(idx<ids.length-1){idx++;show()}};
+  let tx=null;const stage=document.getElementById('memStage');
+  stage.addEventListener('touchstart',e=>{tx=e.touches[0].clientX},{passive:true});
+  stage.addEventListener('touchend',e=>{if(tx===null)return;const dx=e.changedTouches[0].clientX-tx;tx=null;
+   if(dx<-40&&idx<ids.length-1){idx++;show()}else if(dx>40&&idx>0){idx--;show()}},{passive:true});
+  document.getElementById('memShare').onclick=()=>shareDoc({...m,name:memCaption(m)});
+  document.getElementById('memDownload').onclick=()=>downloadDoc(m);
+  document.getElementById('memPrint').onclick=()=>openPrintDoc({...m,name:memCaption(m)});
+  document.getElementById('memFeature').onclick=()=>{m.featured=!m.featured;m.updatedAt=Date.now();save();show();toast(m.featured?'Featured ⭐':'Removed from featured')};
+  document.getElementById('memEdit').onclick=()=>openAdd('memories',m.id);
+  const del=document.getElementById('memDelete');
+  if(del)del.onclick=()=>{if(!guardDelete())return;
+   if(confirm('Delete this memory from the app? The original photo stays in your Google Drive — it will NOT be deleted. It will stay in Trash for 30 days.')){
+    db.memories=db.memories.filter(x=>x.id!==m.id);
+    const tr={id:uid(),kind:'memories',item:m,deletedAt:Date.now()};db.trash.unshift(tr);
+    save();close();render();showUndo(tr)}}};
+ show()}
+async function memImportFromDrive(btn){
+ const label=btn?btn.textContent:'';
+ try{
+  if(btn){btn.disabled=true;btn.textContent='Opening Google sign-in…'}
+  await ensureTokenFromTap();
+  if(btn)btn.textContent='Looking in Drive Memories folder…';
+  const parent=await ensureFamilyDriveFolder();
+  let folder=await findDriveFolder('Memories',parent.id).catch(()=>null);
+  if(!folder){toast('No Memories folder in Drive yet — add a memory first, it will be created');return}
+  db.settings.builtinFolders=db.settings.builtinFolders||{};
+  db.settings.builtinFolders.memories={driveFolderId:folder.id,
+   driveFolderLink:folder.webViewLink||('https://drive.google.com/drive/folders/'+folder.id)};
+  const children=await listDriveChildren(folder.id);
+  const have=new Set((db.memories||[]).map(m=>String(m.driveFileId||'')));
+  let added=0;
+  for(const c of children){
+   if(!c.id||have.has(String(c.id)))continue;
+   if(c.mimeType&&!/^image\//.test(c.mimeType))continue;
+   const link=c.webViewLink||('https://drive.google.com/file/d/'+c.id+'/view');
+   db.memories.unshift({id:uid(),name:driveRecordBaseName(c.name),caption:driveRecordBaseName(c.name),
+    date:String(c.createdTime||c.modifiedTime||'').slice(0,10)||localToday(),place:'',people:[],album:'Family',tags:[],
+    shared:true,onThisDay:true,featured:false,link,driveLink:link,driveFileId:c.id,driveFolderId:folder.id,
+    fileName:c.name||'',mimeType:c.mimeType||'',size:+c.size||0,source:'drive-import',createdAt:Date.now()});
+   added++}
+  save();render();
+  toast(added?'Imported '+added+' photo(s) from Drive Memories ✓':'No new photos in Drive Memories folder');
+ }catch(e){
+  const msg=String(e&&e.message||e).includes('gis_just_loaded')
+   ?'Google sign-in is ready now. Tap Import again.':friendlyDriveError(e);
+  toast(msg);
+ }finally{if(btn){btn.disabled=false;btn.textContent=label}}}
+function bindMemories(){
+ document.querySelectorAll('[data-mem-open]').forEach(b=>b.onclick=()=>openMemory(b.dataset.memOpen));
+ document.querySelectorAll('[data-mem-mode]').forEach(b=>b.onclick=()=>{memMode=b.dataset.memMode;render()});
+ document.querySelectorAll('[data-mem-person]').forEach(b=>b.onclick=()=>{memPerson=b.dataset.memPerson;memMode='timeline';render()});
+ document.querySelectorAll('[data-mem-album]').forEach(b=>b.onclick=()=>{memAlbum=b.dataset.memAlbum;memMode='timeline';render()});
+ document.querySelectorAll('[data-mem-year]').forEach(b=>b.onclick=()=>{memYear=b.dataset.memYear;memMode='timeline';render()});
+ const ms=document.getElementById('memSearch');
+ if(ms)ms.oninput=()=>{memQ=ms.value;const pos=ms.selectionStart;render();
+  const n=document.getElementById('memSearch');if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch{}}};
+ const cf=document.getElementById('memClearFilters');
+ if(cf)cf.onclick=()=>{memPerson='All';memAlbum='All';memYear='All';memQ='';render()};
+ const imp=document.getElementById('memImportDrive');
+ if(imp)imp.onclick=()=>memImportFromDrive(imp)}
+async function memMakeThumb(file){
+ try{
+  const bmp=await createImageBitmap(file).catch(()=>null);
+  let w,h,draw;
+  if(bmp){w=bmp.width;h=bmp.height;draw=(ctx,dw,dh)=>ctx.drawImage(bmp,0,0,dw,dh)}
+  else{const url=URL.createObjectURL(file);
+   const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
+   w=img.naturalWidth;h=img.naturalHeight;draw=(ctx,dw,dh)=>ctx.drawImage(img,0,0,dw,dh);
+   setTimeout(()=>URL.revokeObjectURL(url),4000)}
+  if(!w||!h)return{thumb:'',thumbW:0,thumbH:0};
+  let max=480,q=.72,out='';
+  for(let t=0;t<4;t++){
+   const scale=Math.min(1,max/Math.max(w,h));
+   const dw=Math.max(1,Math.round(w*scale)),dh=Math.max(1,Math.round(h*scale));
+   const cv=document.createElement('canvas');cv.width=dw;cv.height=dh;
+   draw(cv.getContext('2d'),dw,dh);
+   out=cv.toDataURL('image/jpeg',q);
+   if(out.length<=90000)return{thumb:out,thumbW:w,thumbH:h};
+   max=Math.round(max*.7);q=Math.max(.45,q-.12)}
+  return{thumb:out.length<=140000?out:'',thumbW:w,thumbH:h};
+ }catch(e){return{thumb:'',thumbW:0,thumbH:0}}}
+window.FamilyOneMemories={memAll,memFiltered,memOnThisDay,memThumbSrc,openMemory};
+
+const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['health','❤️','Health Sync'],['growth','📈','Child Growth'],['memories','📸','Photos & Memories'],['school','🎒','School'],['settings','⚙️','Settings'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=db.money)=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
 const monthTotals=()=>{const ym=localToday().slice(0,7);return totals(db.money.filter(m=>String(m.date||'').slice(0,7)===ym))};
 // v42 Design C: selected month for Money card (default current month, local/IST on phone)
@@ -1456,6 +1663,7 @@ function render(){
   ${reminderSlidesHtml(remSlides)}
   ${healthHomeCardHtml()}
   ${growthHomeCardHtml()}
+  ${memoriesHomeCardHtml()}
   <h3 class="allcards">All cards</h3>
   <div class="cards">
   ${card('money','💰','Money',`<span class="${balCls(t.b)}">Balance ${signedFmt(t.b)}</span>`,`This month: <span class="pos">in +${fmt(mt.i)}</span> · <span class="neg">out −${fmt(mt.e)}</span>`)}
@@ -1469,7 +1677,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v46 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v47 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const ym=selMonth(),mt=monthTotalsFor(ym);
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
@@ -1541,6 +1749,7 @@ function render(){
   '<div id="remList">'+rows(sorted,r=>`<div class="row docrow ${r.done?'done':''}" data-member="${esc(canonKey(r.assignee||r.member||'Family'))}" data-search="${esc(searchText(r.name,r.assignee,r.member,r.note,r.date,r.time))}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet — tap Add above')+'<div class="row empty" id="remNoMatch" hidden>No reminder matches — try another name or person.</div></div>'}
  if(screen==='health'){h=healthScreenHtml()}
  if(screen==='growth'){h=growthScreenHtml()}
+ if(screen==='memories'){h=memoriesScreenHtml()}
  if(screen==='medical'){const medMembers=[...new Set(db.medical.map(medMember).filter(Boolean))];
   h=healthDashboardHtml()+growthMedicalHtml()+`<button class="primary" data-add="medical">+ Add medical record</button>
  <p class="hint">Doctor visit, medicine, next visit and prescription/report — all in one record.</p><p class="privacywarn">🔒 Do not type passwords, OTPs or full bank details here.</p>
@@ -1587,6 +1796,7 @@ function render(){
   +sec('docs','📁','Documents',rel.docs,docRow,'No documents for '+esc(person.name)+' yet — tap Add document above')
   +sec('medical','🏥','Medical records',rel.medical,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="medical" data-edit-id="${esc(m.id)}"><span>🏥 ${esc(medTitle(m))}<small>${esc(medSub(m)||'Medical record')}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${actBtns('medical',m.id)}</span></div>`,'No medical records yet')
   +(showSchool?sec('growth','📈','Child growth',rel.growth||[],g=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="growth" data-edit-id="${esc(g.id)}"><span>📈 ${esc(g.name||'Measurement')}<small>${esc([g.date?fmtDate(g.date):'',g.heightCm?g.heightCm+' cm':'',g.weightKg?g.weightKg+' kg':''].filter(Boolean).join(' · '))}</small></span><em>›</em></button>${actBtns('growth',g.id)}</div>`,'No growth measurements yet'):'')
+  +sec('memories','📸','Photos & Memories',rel.memories||[],m=>`<div class="row docrow"><button type="button" class="rowmain" data-mem-open="${esc(m.id)}"><span>📸 ${esc(memCaption(m))}<small>${esc([m.date?fmtDate(m.date):'',m.album||''].filter(Boolean).join(' · '))}</small></span><em>›</em></button>${actBtns('memories',m.id)}</div>`,'No memories yet')
   +(showSchool?sec('school','🎒','School records',rel.school,m=>`<div class="row docrow"><button type="button" class="rowmain" data-edit-kind="school" data-edit-id="${esc(m.id)}"><span>🎒 ${esc(schoolTitle(m))}<small>${esc(schoolSub(m))}</small></span><em>›</em></button><span class="docactions">${docLink(m)?`<a class="docbtn" href="${esc(docLink(m))}" target="_blank" rel="noopener">📎 Open</a>`:''}${m.teacherPhone?`<a class="docbtn" href="tel:${esc(String(m.teacherPhone).replace(/[^+\d]/g,''))}">📞 Teacher</a>`:''}${actBtns('school',m.id)}</span></div>`,'No school records yet')
   +sec('homework','📚','Homework',[...rel.homework].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),x=>`<div class="row ${x.done?'done':''}"><button type="button" class="rowmain" data-hw-toggle="${esc(x.id)}"><span>${x.done?'✅':'📚'} ${esc(x.task||x.name)}<small>${esc(hwSub(x))}</small></span><em>${x.done?'Done':'Tap done'}</em></button><span class="rowactions">${docLink(x)?`<a class="smallbtn" href="${esc(docLink(x))}" target="_blank" rel="noopener">📎</a>`:''}${actBtns('homework',x.id)}</span></div>`,'No homework yet'):'')
   +sec('reminders','🔔','Reminders',[...rel.reminders].sort((a,b)=>(a.done?1:0)-(b.done?1:0)),r=>`<div class="row ${r.done?'done':''}"><button type="button" class="rowmain" data-toggle="${esc(r.id)}"><span>${r.done?'✅':'🔔'} ${esc(r.name)}<small>${esc(reminderText(r))}</small></span><em>${r.done?'Done':'Tap done'}</em></button><span class="rowactions"><button type="button" class="smallbtn" data-cal="${esc(r.id)}">📅 Calendar</button>${actBtns('reminders',r.id)}</span></div>`,'No reminders yet')
@@ -1679,16 +1889,16 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v46</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v47</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
  <p>${isStandalone()?'Family One is installed on this phone ✓':'Install: iPhone Safari Share ⬆️ → Add to Home Screen. Android Chrome ⋮ → Install app.'}</p>
  ${installPrompt&&!isStandalone()?'<button type="button" class="primary" id="installNow2">Install app</button>':''}
- <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${(db.health||[]).length} health · ${(db.growth||[]).length} growth · ${(db.vaccines||[]).length} vaccines · ${(db.milestones||[]).length} milestones · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
+ <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${(db.health||[]).length} health · ${(db.growth||[]).length} growth · ${(db.vaccines||[]).length} vaccines · ${(db.milestones||[]).length} milestones · ${(db.memories||[]).length} memories · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v46</p></div>`}
+ <p class="footer">Family One v47</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash.filter(t=>!(t.kind==='health'&&t.item&&!['steps','weight'].includes(t.item.metric))),t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
@@ -1701,6 +1911,7 @@ function render(){
  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{screen=b.dataset.go;render();scrollTo(0,0)});
  bindHealth();
  bindGrowth();
+ bindMemories();
  bindReminderSlides();
  document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>{selectedSectionId=b.dataset.section;customOwnerFilter='All';screen='custom';render();scrollTo(0,0)});
  document.querySelectorAll('[data-add-section]').forEach(b=>b.onclick=()=>openAddSection());
@@ -1781,7 +1992,7 @@ function render(){
  document.querySelectorAll('[data-edit-kind]').forEach(b=>b.onclick=()=>openAdd(b.dataset.editKind,b.dataset.editId));
  document.querySelectorAll('[data-del-kind]').forEach(b=>b.onclick=()=>{if(!guardDelete())return;
   const kind=b.dataset.delKind,id=b.dataset.delId,item=listForKind(kind).find(x=>x.id===id);
-  const label=(kind==='docs'||String(kind).startsWith('custom:'))?'Delete this record from the app? The file/folder stays in your Google Drive — it will NOT be deleted.'
+  const label=(kind==='docs'||kind==='memories'||String(kind).startsWith('custom:'))?'Delete this record from the app? The file/folder stays in your Google Drive — it will NOT be deleted.'
    :'Delete "'+(item?item.name:'this')+'"?';
   if(confirm(label+' It will stay in Trash for 30 days.')){const l=listForKind(kind),ix=l.findIndex(x=>x.id===id);
    if(ix>=0)l.splice(ix,1);
@@ -2005,7 +2216,7 @@ function openAdd(kind,editId,prefill){
  const editing=editId?listForKind(kind).find(x=>x.id===editId):null;
  const isCustom=String(kind).startsWith('custom:'),customSec=isCustom?sectionById(kind.slice(7)):null;
  let type=editing&&kind==='money'?(editing.type||'expense'):'expense';
- const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',homework:'Add homework',bills:'Add bill / EMI',health:'Add health entry',growth:'Add growth measurement',vaccines:'Add vaccine',milestones:'Add milestone'};
+ const titles={money:'Add money',people:'Add family member',docs:'Add document',reminders:'Add reminder',medical:'Add medical record',school:'Add school note',homework:'Add homework',bills:'Add bill / EMI',health:'Add health entry',growth:'Add growth measurement',vaccines:'Add vaccine',milestones:'Add milestone',memories:'Add memory'};
  sheet.innerHTML=`<div class="panel"><h2>${editing?'Edit':'Add'} ${isCustom?esc(customSec?customSec.name:'record'):titles[kind].replace(/^Add /,'')}</h2>
  ${kind==='money'?`<div class="seg"><button id="segE" class="${type==='expense'?'on':''}">Expense</button><button id="segI" class="${type==='income'?'on':''}">Income</button></div>
  <label id="fCatLabel">${type==='income'?'Income category':'Expense category'}</label>
@@ -2102,6 +2313,31 @@ function openAdd(kind,editId,prefill){
  <label class="toggle"><input type="checkbox" id="fGrowthDone" ${editing&&editing.done?'checked':''}> Done</label>
  <label>Done date</label><input id="fGrowthDoneDate" type="date" value="${editing?esc(editing.doneDate||''):''}">
  <label>Note</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>`
+:kind==='memories'?`<label>Caption</label><input id="fName" value="${editing?esc(memCaption(editing)):''}" placeholder="e.g. Harini birthday at home">
+ <label>Date</label><input id="fMemDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
+ <label>Place (optional)</label><input id="fPlace" value="${editing?esc(editing.place||''):''}" placeholder="e.g. Kanchipuram / Temple / School">
+ <label>Who is in this memory?</label><div class="mempeople">${[...new Set([...(db.people||[]).map(x=>x.name),...MEMBERS.filter(x=>x!=='Other'),...(editing?memPeople(editing):[])].filter(Boolean))].map(n=>`<label><input type="checkbox" name="memPersonChk" value="${esc(n)}" ${editing&&memPeople(editing).some(x=>canonKey(x)===canonKey(n))?'checked':''}> ${esc(n)}</label>`).join('')}</div>
+ <label>Album / event</label><select id="fMemAlbum">${[...new Set([...MEM_ALBUMS,...(db.memories||[]).map(m=>m.album).filter(Boolean),...(editing&&editing.album?[editing.album]:[])])].map(a=>`<option ${editing&&editing.album===a?'selected':''}>${esc(a)}</option>`).join('')}<option value="__custom">+ New album…</option></select>
+ <input id="fMemAlbumCustom" placeholder="New album name" hidden>
+ <label>Tags (comma separated, optional)</label><input id="fMemTags" value="${editing?esc(memTags(editing).join(', ')):''}" placeholder="e.g. birthday, cake, home">
+ <p class="hint big-hint">${editing?'Choose new photo(s) to replace, or keep the saved photo.':'Choose one or many photos. Originals upload to Google Drive → Family One → Memories; the app keeps a small thumbnail.'}</p>
+ ${editing&&memThumbSrc(editing)?`<div class="memchosen"><img src="${esc(memThumbSrc(editing))}" alt="Saved photo"></div><p class="fileinfo">📎 Saved photo${editing.fileName?': '+esc(editing.fileName):''}${docLink(editing)?' — <a href="'+esc(docLink(editing))+'" target="_blank" rel="noopener" style="color:#f2c14e">Open in Drive</a>':''}</p>`:''}
+ <div class="uploadgrid">
+ <label class="uploadbtn" for="fMemFiles" id="memPick">🖼️<b>Choose photos</b><small>One or many from phone</small></label>
+ <label class="uploadbtn" for="fMemCamera" id="memCameraBtn">📷<b>Take photo</b><small>Use camera now</small></label></div>
+ <input class="fileinput" id="fMemFiles" type="file" accept="image/*" multiple>
+ <input class="fileinput" id="fMemCamera" type="file" accept="image/*" capture="environment">
+ <div class="memchosen" id="memChosen"></div>
+ <p id="fFileInfo" class="fileinfo" role="status" aria-live="polite">${editing?'No new photo chosen. Saved photo stays.':'No photo chosen yet.'}</p>
+ <button type="button" class="ghost" id="fFileRemove" hidden>Remove chosen photos</button>
+ <label>Or paste Google Drive photo link</label>
+ <input id="fLink" inputmode="url" placeholder="https://drive.google.com/…" value="${editing?esc(docLink(editing)):''}">
+ <label class="toggle"><input type="checkbox" id="fMemShared" ${!editing||editing.shared!==false?'checked':''}> Share with family members I invited</label>
+ <label class="toggle"><input type="checkbox" id="fMemOtd" ${!editing||editing.onThisDay!==false?'checked':''}> Show in “On this day” reminder</label>
+ <label class="toggle"><input type="checkbox" id="fMemFeatured" ${editing&&editing.featured?'checked':''}> ⭐ Featured photo (gold border)</label>
+ <label>Note (optional)</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
+ <p id="docStatus" role="status" aria-live="polite" class="hint"></p>
+ <p class="privacywarn">🔒 Original photo stays in your Google Drive. Deleting this memory later will not delete the Drive photo.</p>`
  :kind==='medical'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):(prefill||'Family'))}
  <label>Title / reason</label><input id="fName" value="${editing?esc(medTitle(editing)):''}" placeholder="e.g. Fever — doctor visit">
  <label>Date</label><input id="fMedDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
@@ -2238,6 +2474,77 @@ function openAdd(kind,editId,prefill){
   fi.onchange=()=>setFile(fi.files[0]);fc.onchange=()=>setFile(fc.files[0]);
   rm.onclick=()=>{fi.value='';fc.value='';setFile(null)};
   saveBtn.textContent=kind==='medical'?'Save medical record':kind==='school'?'Save school note':kind==='growth'?'Save measurement':isCustom?'Save record':'Save document'}
+
+ let memFiles=[];
+ if(kind==='memories'){
+  const fi=document.getElementById('fMemFiles'),fc=document.getElementById('fMemCamera'),
+   info=document.getElementById('fFileInfo'),rm=document.getElementById('fFileRemove'),
+   chosen=document.getElementById('memChosen'),saveBtn=document.getElementById('fSave'),
+   albumSel=document.getElementById('fMemAlbum'),albumCustom=document.getElementById('fMemAlbumCustom');
+  albumSel.onchange=()=>{albumCustom.hidden=albumSel.value!=='__custom';if(!albumCustom.hidden)albumCustom.focus()};
+  const setMemFiles=files=>{memFiles=[...(files||[])].filter(f=>f&&/^image\//.test(f.type||'image/'));
+   chosen.innerHTML='';memFiles.slice(0,12).forEach(f=>{const img=document.createElement('img');
+    img.alt=f.name;img.src=URL.createObjectURL(f);chosen.appendChild(img)});
+   info.textContent=memFiles.length?(memFiles.length+' photo(s) chosen — will upload to Google Drive → Family One → Memories.')
+    :(editing?'No new photo chosen. Saved photo stays.':'No photo chosen yet.');
+   rm.hidden=!memFiles.length;
+   saveBtn.textContent=memFiles.length?'☁️ Upload to Drive & Save memory':(editing?'Save changes':'Save memory')};
+  document.getElementById('memPick').addEventListener('click',()=>{fi.value=''});
+  document.getElementById('memCameraBtn').addEventListener('click',()=>{fc.value=''});
+  fi.onchange=()=>setMemFiles(fi.files);fc.onchange=()=>setMemFiles(fc.files);
+  rm.onclick=()=>{fi.value='';fc.value='';setMemFiles([])};
+  saveBtn.textContent=editing?'Save changes':'Save memory'}
+ function saveMemory(){
+  const caption=document.getElementById('fName').value.trim();
+  if(!caption)return toast('Enter a caption');
+  const linkRaw=document.getElementById('fLink').value.trim(),link=safeLink(linkRaw);
+  if(linkRaw&&!link)return toast('Enter a valid link');
+  if(!editing&&!memFiles.length&&!link)return toast('Choose a photo or paste a Drive link');
+  let album=document.getElementById('fMemAlbum').value;
+  if(album==='__custom'){album=document.getElementById('fMemAlbumCustom').value.trim();
+   if(!album)return toast('Enter the new album name')}
+  const vals={name:caption,caption,date:document.getElementById('fMemDate').value||localToday(),
+   place:document.getElementById('fPlace').value.trim(),
+   people:[...document.querySelectorAll('input[name="memPersonChk"]:checked')].map(x=>x.value),
+   album,tags:document.getElementById('fMemTags').value.split(',').map(t=>t.trim().replace(/^#/,'')).filter(Boolean),
+   shared:document.getElementById('fMemShared').checked,
+   onThisDay:document.getElementById('fMemOtd').checked,
+   featured:document.getElementById('fMemFeatured').checked,
+   note:document.getElementById('fNote').value.trim(),updatedAt:Date.now()};
+  const finishList=atts=>{
+   if(editing){Object.assign(editing,vals,atts[0]||{});
+    atts.slice(1).forEach(att=>db.memories.unshift({id:uid(),...vals,...att,createdAt:Date.now()}))}
+   else atts.forEach(att=>db.memories.unshift({id:uid(),...vals,...att,createdAt:Date.now()}));
+   save();close();screen='memories';render();
+   toast(atts.length>1?atts.length+' memories saved ✓':'Memory saved ✓')};
+  if(!memFiles.length){
+   if(editing&&link===docLink(editing))finishList([{}]);
+   else finishList([{link,driveLink:link,driveFileId:parseDriveId(link)||'',
+     ...(editing?{}:{thumb:'',thumbW:0,thumbH:0,fileName:'',source:'manual-link'})}]);
+   return}
+  const btn=document.getElementById('fSave'),status=document.getElementById('docStatus');
+  btn.disabled=true;btn.textContent='Opening Google sign-in…';
+  status.textContent='Opening Google sign-in… choose your account.';
+  let tokenPromise;
+  try{tokenPromise=ensureTokenFromTap()}
+  catch(e){btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save memory';
+   status.textContent='Google sign-in is ready now. Tap Upload again.';return}
+  tokenPromise.then(async()=>{
+   const folderId=await ensureBuiltinDriveFolder('memories').catch(()=> '');
+   const atts=[];
+   for(let i=0;i<memFiles.length;i++){
+    const f=memFiles[i];
+    btn.textContent='Uploading '+(i+1)+' of '+memFiles.length+'…';
+    status.textContent='Uploading '+f.name+' to Google Drive → Family One → Memories…';
+    const thumb=await memMakeThumb(f);
+    const meta=await uploadDocumentToDrive(f,folderId||'');
+    atts.push({link:meta.webViewLink||link,driveLink:meta.webViewLink||'',driveFileId:meta.id,
+     driveFolderId:folderId||'',fileName:meta.name||f.name,mimeType:meta.mimeType||f.type||'',
+     size:+meta.size||f.size||0,uploadedAt:Date.now(),source:'drive-upload',...thumb})}
+   finishList(atts)})
+  .catch(e=>{btn.disabled=false;btn.textContent='☁️ Upload to Drive & Save memory';
+   status.textContent=friendlyDriveError(e)+' Tap Upload to retry, or remove photos and save a Drive link only.';
+   toast('Upload failed')})}
  function saveGrowthCheck(kind){
   const name=document.getElementById('fName').value.trim();
   if(!name)return toast(kind==='vaccines'?'Enter vaccine name':'Enter milestone');
@@ -2485,6 +2792,7 @@ function openAdd(kind,editId,prefill){
    healthSettings().member=member;save();close();screen='health';healthView='dashboard';render();toast(metric==='weight'?'Monthly weight saved ✓':'Health entry saved ✓');return}
   if(kind==='growth'){saveGrowth();return}
   if(kind==='vaccines'||kind==='milestones'){saveGrowthCheck(kind);return}
+  if(kind==='memories'){saveMemory();return}
   if(kind==='docs'){saveDocument();return}
   if(kind==='medical'){saveMedical();return}
   if(kind==='school'){saveSchool();return}
@@ -2560,7 +2868,7 @@ function openAddSection(){
 function openQuickAdd(){
  const sheet=document.getElementById('sheet');
  const opts=[['money','💰','Money — income / expense'],['bills','🧾','Bill / EMI due date'],['docs','📁','Document'],['reminders','🔔','Reminder'],
-  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['health','❤️','Health entry'],['growth','📈','Child growth measurement'],['school','🎒','School note'],['homework','📚','Homework'],
+  ['people','👨‍👩‍👧','Family member'],['medical','🏥','Medical record'],['health','❤️','Health entry'],['growth','📈','Child growth measurement'],['memories','📸','Photo memory'],['school','🎒','School note'],['homework','📚','Homework'],
   ...(db.sections||[]).map(sec=>['custom:'+sec.id,sec.icon||'📂',sec.name]),
   ['__newsection','➕','New section']];
  sheet.innerHTML=`<div class="panel"><h2>Add…</h2><div class="quickgrid">
@@ -3010,7 +3318,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:46,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:47,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -3051,8 +3359,8 @@ function mergeBackup(raw){
   db.settings.growth.profiles={...ip,...lp};
   for(const k of Object.keys(ip))db.settings.growth.profiles[k]={...ip[k],...(lp[k]||{})};
   if(!db.settings.growth.child)db.settings.growth.child=incoming.settings.growth.child||''}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=46;
- for(const k of ['growth','vaccines','milestones'])if(!Array.isArray(db[k]))db[k]=[];
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=47;
+ for(const k of ['growth','vaccines','milestones','memories'])if(!Array.isArray(db[k]))db[k]=[];
  if(!Array.isArray(db.health))db.health=[];
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
@@ -3315,9 +3623,9 @@ async function scanDriveToApp(opts={}){
 // ---- v30 copy attached files into section Drive folders ----
 // Original untouched, never delete Drive. Record link/id moves to the copy;
 // copiedFromId + Drive description prevent duplicate copies.
-const BUILTIN_FOLDERS={docs:'Documents',medical:'Medical',school:'School',homework:'School'};
+const BUILTIN_FOLDERS={docs:'Documents',medical:'Medical',school:'School',homework:'School',memories:'Memories'};
 function builtinKindForFolderName(name){const n=String(name||'').trim().toLowerCase();
- for(const k of ['docs','medical','school'])if(BUILTIN_FOLDERS[k].toLowerCase()===n)return k;return null}
+ for(const k of ['docs','medical','school','memories'])if(BUILTIN_FOLDERS[k].toLowerCase()===n)return k;return null}
 async function ensureBuiltinDriveFolder(kind){
  const name=BUILTIN_FOLDERS[kind];if(!name)return '';
  db.settings.builtinFolders=db.settings.builtinFolders||{};
@@ -3332,7 +3640,7 @@ async function ensureBuiltinDriveFolder(kind){
  saveLocal();return f.id}
 function copyTargets(){
  const out=[];
- for(const k of ['docs','medical','school','homework'])
+ for(const k of ['docs','medical','school','homework','memories'])
   for(const rec of db[k]||[])out.push({kind:k,label:BUILTIN_FOLDERS[k],rec,
    getFolder:()=>ensureBuiltinDriveFolder(k),
    knownFolder:()=>((db.settings.builtinFolders||{})[k==='homework'?'school':k]||{}).driveFolderId||''});

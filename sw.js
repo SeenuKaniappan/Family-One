@@ -1,6 +1,6 @@
-// v46: network-first so home-screen bookmark never sticks on old version.
-const C='family-one-v46';
-const CORE=['.','index.html','styles.css?v=46','app.js?v=46','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png','version.json'];
+// v47: network-first so home-screen bookmark never sticks on old version.
+const C='family-one-v47';
+const CORE=['.','index.html','styles.css?v=47','app.js?v=47','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png','version.json'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;

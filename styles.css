@@ -279,3 +279,42 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .glabel{fill:#9fd8c9;font-size:10px}
 .growthreport{white-space:pre-wrap;font:inherit;line-height:1.55;color:#123}
 @media print{.growthreport{color:#000}}
+
+/* v47 Photos & Memories — Option C Masonry Collage */
+.memhomecard{cursor:default}
+.memhomehead{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;background:none;border:0;color:inherit;font:inherit;text-align:left;padding:0 0 10px;cursor:pointer;min-height:48px}
+.memhomehead b{font-size:17px}.memhomehead em{font-style:normal;color:#f2c14e;font-weight:800;white-space:nowrap}
+.memmasonry{columns:2;column-gap:10px}
+.memmasonry.memhome{columns:3;column-gap:8px}
+.memtile{position:relative;display:block;width:100%;break-inside:avoid;margin:0 0 10px;padding:0;border:1px solid #1d5a50;border-radius:16px;overflow:hidden;background:#0d332e;color:#eafff8;font:inherit;text-align:left;cursor:pointer}
+.memmasonry.memhome .memtile{margin-bottom:8px;border-radius:12px}
+.memtile.featured{border:2px solid #f2c14e;box-shadow:0 0 0 1px rgba(242,193,78,.45)}
+.memtile img{display:block;width:100%;object-fit:cover}
+.memnoimg{display:flex;align-items:center;justify-content:center;width:100%;min-height:110px;font-size:40px;background:linear-gradient(150deg,#1d5a50,#0d332e)}
+.memnoimg.big{min-height:240px;font-size:64px;border-radius:16px}
+.memcap{position:absolute;left:0;right:0;bottom:0;display:block;padding:22px 10px 8px;background:linear-gradient(transparent,rgba(3,20,17,.88));pointer-events:none}
+.memcap b{display:block;font-size:13.5px;line-height:1.25}
+.memcap small{display:block;color:#c9efe2;font-size:11.5px;margin-top:1px}
+.memmasonry.memhome .memcap{padding:16px 7px 6px}.memmasonry.memhome .memcap b{font-size:11px}
+.memmasonry.memhome .memcap small{display:none}
+.memstar{position:absolute;top:8px;right:8px;background:rgba(3,20,17,.72);border:1px solid #f2c14e;color:#f2c14e;border-radius:999px;padding:2px 8px;font-size:12px;font-weight:800}
+.memotd{display:block;width:100%;margin:12px 0 0;padding:12px;border:1px solid rgba(242,193,78,.75);border-radius:14px;background:linear-gradient(135deg,#14473f,#0d332e);color:#eafff8;font:inherit;text-align:left;cursor:pointer;min-height:48px}
+.memalbums{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.memalbum{position:relative;padding:0;border:1px solid #1d5a50;border-radius:16px;overflow:hidden;background:#0d332e;color:#eafff8;font:inherit;text-align:left;cursor:pointer;min-height:150px}
+.memalbum img{display:block;width:100%;height:150px;object-fit:cover}
+.memalbum .memnoimg{height:150px}
+.memempty{border:2px dashed #1d5a50;border-radius:18px;padding:26px 18px;text-align:center;margin:14px 0;display:grid;gap:10px;justify-items:center}
+.memempty>span{font-size:52px}.memempty b{font-size:19px}.memempty p{color:#9fd8c9;margin:0}
+.memempty button{width:100%;min-height:50px}
+.memstage{position:relative;border-radius:16px;overflow:hidden;background:#06231f}
+.memstage img{display:block;width:100%;max-height:52vh;object-fit:contain;background:#06231f}
+.memnav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
+.memnav button{min-height:46px;flex:1}.memnav span{color:#9fd8c9;font-weight:700}
+.memmeta{margin:6px 0;color:#c9efe2}
+.memactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.memactions .docbtn{min-height:46px;padding:10px 14px}
+.mempeople{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px}
+.mempeople label{display:inline-flex;align-items:center;gap:6px;border:1px solid #1d5a50;background:#123f39;border-radius:999px;padding:9px 13px;margin:0;cursor:pointer;min-height:44px}
+.mempeople input{width:auto;margin:0}
+.memchosen{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.memchosen img{width:74px;height:74px;object-fit:cover;border-radius:12px;border:1px solid #1d5a50}
