@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=48; // v48: Member Permissions (cards/profiles/records); v47 data preserved
+const APP_VERSION=49; // v49: Family Sync version label uses APP_VERSION (was hardcoded web v46); v48 data preserved
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -414,7 +414,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v46';
+ const appv=aa&&aa.appVersion?('Android '+aa.appVersion()+' · web v'+APP_VERSION):'web v'+APP_VERSION;
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1954,7 +1954,7 @@ function render(){
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   ${permIsMasterViewer()?`<button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>`:''}
   ${permCardVisible('bills')?`<button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${visList('bills').length?visList('bills').length+' bills/EMIs · '+fmt(visList('bills').filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>`:''}
-  </div><p class="footer">Family One v48 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v${APP_VERSION} · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const ym=selMonth(),mt=monthTotalsFor(ym);
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
@@ -2168,7 +2168,7 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v48</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v${APP_VERSION}</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
@@ -2177,7 +2177,7 @@ function render(){
  <p>Your data: ${visList('money').length} money · ${visList('bills').length} bills · ${visList('people').length} family · ${visList('docs').length} documents · ${visList('reminders').length} reminders · ${visList('medical').length} medical · ${visList('health').length} health · ${visList('growth').length} growth · ${visList('vaccines').length} vaccines · ${visList('milestones').length} milestones · ${visList('memories').length} memories · ${visList('school').length} school · ${visList('homework').length} homework · ${(db.sections||[]).filter(x=>permCardVisible('custom:'+x.id)).reduce((a,x)=>a+visList('custom:'+x.id).length,0)} in ${(db.sections||[]).filter(x=>permCardVisible('custom:'+x.id)).length} sections (${(db.sections||[]).filter(x=>permCardVisible('custom:'+x.id)).map(x=>esc(x.name)).join(', ')})${permIsMasterViewer()?' · '+db.trash.length+' in trash':''}.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v48</p></div>`}
+ <p class="footer">Family One v${APP_VERSION}</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
   (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash.filter(t=>permRecordVisible(t.kind,t.item||{})&&!(t.kind==='health'&&t.item&&!['steps','weight'].includes(t.item.metric))),t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=(screen==='home'||screen==='settings'?h:permPreviewBannerHtml()+h);
