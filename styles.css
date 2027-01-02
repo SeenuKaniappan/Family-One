@@ -240,13 +240,13 @@ textarea{resize:vertical;min-height:52px;line-height:1.4}
 .upbills{display:flex;justify-content:space-between;gap:8px;width:100%;background:#14524a;border:0;border-radius:12px;padding:13px 14px;color:#eafff8;font:inherit;font-size:15px;cursor:pointer;margin-top:4px;min-height:48px}
 .upbills em{font-style:normal;color:#f2c14e;font-weight:900;white-space:nowrap}
 
-/* v44 Health Sync */
+/* v45 Health Sync: steps + weight */
 .healthcard{display:block;width:100%;text-align:left;background:linear-gradient(135deg,#123f39,#0d3b34);border:1px solid rgba(242,193,78,.75);border-radius:16px;padding:14px;margin:0 0 14px;color:#eafff8;font:inherit;cursor:pointer;min-height:56px}
 .healthhead{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .healthhead b{font-size:17px}.healthhead em{font-style:normal;color:#f2c14e;font-weight:800}
-.healthgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 8px}
-.healthgrid span{background:#06231f;border:1px solid #1d5a50;border-radius:12px;padding:9px 4px;text-align:center}
-.healthgrid b{display:block;font-size:16px;margin:3px 0}.healthgrid small{color:#9fd8c9;font-size:11px}
+.healthgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:12px 0 8px}
+.healthgrid span{background:#06231f;border:1px solid #1d5a50;border-radius:12px;padding:11px 6px;text-align:center}
+.healthgrid b{display:block;font-size:20px;margin:3px 0}.healthgrid small{color:#9fd8c9;font-size:11px}
 .healthsub{color:#bfe8db}
 .healthbox{margin-bottom:14px}.healthEmpty{border-style:dashed}
 .healthsrc{display:flex;gap:10px;align-items:flex-start;background:#06231f;border:1px solid #1d5a50;border-radius:14px;padding:12px;margin:10px 0;cursor:pointer}

@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=44; // v44: Health Sync (steps/sleep/heart/weight via Muse+Drive inbox/manual)
+const APP_VERSION=45; // v45: Health Sync steps + weight only (older records preserved internally)
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -69,7 +69,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],health:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:44,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,sleep:true,heart:true,weight:false},lastSyncedAt:0}},money:[],people:[],
+const emptyDb=()=>({version:45,settings:{familyName:'',sectionsV22:true,customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0}},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],health:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -98,8 +98,8 @@ if(!db.settings.sectionsV22){for(const d of DEFAULT_SECTIONS)
 db.sections=db.sections.filter(x=>x&&x.id&&x.name);
 for(const sec of db.sections)if(!Array.isArray(db.custom[sec.id]))db.custom[sec.id]=[];
 if(!Array.isArray(db.health))db.health=[];
-if(!db.settings.healthSync||typeof db.settings.healthSync!=='object')db.settings.healthSync={enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,sleep:true,heart:true,weight:false},lastSyncedAt:0};
-db.version=44;
+if(!db.settings.healthSync||typeof db.settings.healthSync!=='object')db.settings.healthSync={enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0};
+db.version=45;
 db.trash=db.trash.filter(x=>Date.now()-(x.deletedAt||0)<30*864e5);
 let appReady=false,drivePromptShown=false;
 const saveLocal=()=>localStorage.setItem(KEY,JSON.stringify(db));
@@ -189,7 +189,7 @@ function syncStatusText(){
 function syncDiagHtml(){
  const aa=window.AndroidAuth;
  const avail=!!(aa&&typeof aa.isAvailable==='function'&&aa.isAvailable());
- const appv=aa&&aa.appVersion?aa.appVersion():'web v44';
+ const appv=aa&&aa.appVersion?aa.appVersion():'web v45';
  const andv=aa&&aa.androidVersion?aa.androidVersion():'—';
  const mode=aa&&aa.authMode?aa.authMode():'web popup';
  return `<p class="hint" id="syncDiag">App version: ${esc(appv)} · AndroidAuth available: ${avail?'yes':'no'} · Android: ${esc(andv)} · Sign-in: ${esc(mode)}</p>`}
@@ -1057,18 +1057,17 @@ let screen='home',selectedPersonId=null,moneyFilter='all',moneyCatFilter='All',m
 const customSub=x=>[x.driveMissing?'⚠️ Not seen in Drive — app record kept':'',x.owner?'👤 '+x.owner:'',x.date?fmtDate(x.date):'',
  expiryInfo(x)?.label||'',+x.amount?fmt(x.amount):'',x.note||''].filter(Boolean).join(' · ');
 
-// v44 Health Sync: steps/sleep/heart/weight via Muse + private Drive inbox, or manual.
+// v45 Health Sync: steps + weight via Muse + private Drive inbox, or manual. Older records stay in data/backup but are not shown.
 let healthView='dashboard',healthRange='today';
-const HEALTH_METRICS={steps:{icon:'👣',label:'Steps',unit:'steps'},sleep:{icon:'🌙',label:'Sleep',unit:'min'},
- heart:{icon:'❤️',label:'Heart rate',unit:'bpm'},weight:{icon:'⚖️',label:'Weight',unit:'kg'}};
+const HEALTH_METRICS={steps:{icon:'👣',label:'Steps',unit:'steps'},weight:{icon:'⚖️',label:'Weight',unit:'kg'}};
 const healthSettings=()=>{if(!db.settings.healthSync||typeof db.settings.healthSync!=='object')
   db.settings.healthSync={enabled:false,configured:false,source:'',member:'Seenu',
-   toggles:{steps:true,sleep:true,heart:true,weight:false},lastSyncedAt:0};
- const hs=db.settings.healthSync;if(!hs.toggles||typeof hs.toggles!=='object')hs.toggles={steps:true,sleep:true,heart:true,weight:false};
- for(const m of Object.keys(HEALTH_METRICS))if(typeof hs.toggles[m]!=='boolean')hs.toggles[m]=m!=='weight';
+   toggles:{steps:true,weight:true},lastSyncedAt:0};
+ const hs=db.settings.healthSync;if(!hs.toggles||typeof hs.toggles!=='object')hs.toggles={steps:true,weight:true};
+ for(const m of Object.keys(HEALTH_METRICS))if(typeof hs.toggles[m]!=='boolean')hs.toggles[m]=true;
  if(!hs.member)hs.member='Seenu';return hs};
 const healthMember=()=>healthSettings().member||'Seenu';
-const healthEntries=(member)=> (db.health||[]).filter(x=>x&&(!member||canonKey(x.member||'Seenu')===canonKey(member)));
+const healthEntries=(member)=> (db.health||[]).filter(x=>x&&HEALTH_METRICS[x.metric]&&(!member||canonKey(x.member||'Seenu')===canonKey(member)));
 const healthKey=x=>canonKey(x.member||'Seenu')+'|'+x.date+'|'+x.metric;
 function healthFor(member,date,metric){const list=healthEntries(member).filter(x=>x.date===date&&x.metric===metric);
  if(!list.length)return null;
@@ -1077,19 +1076,14 @@ const shiftDay=(iso,n)=>{const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()
  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 function healthFmt(metric,value){if(value===null||value===undefined||value===''||isNaN(+value))return '—';
  const v=+value;if(metric==='steps')return Math.round(v).toLocaleString('en-IN');
- if(metric==='sleep'){const h=Math.floor(v/60),m=Math.round(v%60);return h?h+'h '+m+'m':m+'m'}
- if(metric==='heart')return Math.round(v)+' bpm';
  if(metric==='weight')return (Math.round(v*10)/10)+' kg';return String(v)}
 const healthLastSyncText=()=>{const at=healthSettings().lastSyncedAt||driveState.lastInboxSyncAt;
  return at?'Last synced '+new Date(at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'Not synced yet'};
 function healthHomeCardHtml(){const member=healthMember(),today=localToday();
- const s=healthFor(member,today,'steps'),sl=healthFor(member,today,'sleep'),
-  hr=healthFor(member,today,'heart'),w=healthFor(member,today,'weight')||healthEntries(member).filter(x=>x.metric==='weight').sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
+ const s=healthFor(member,today,'steps'),w=healthFor(member,today,'weight')||healthEntries(member).filter(x=>x.metric==='weight').sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
  const any=healthEntries(member).length;
  return `<button type="button" class="healthcard" id="healthHomeCard"><span class="healthhead"><b>❤️ Health · ${esc(member)}</b><em>Open ›</em></span>
  <span class="healthgrid"><span>👣<b>${s?healthFmt('steps',s.value):'—'}</b><small>steps today</small></span>
- <span>🌙<b>${sl?healthFmt('sleep',sl.value):'—'}</b><small>sleep</small></span>
- <span>❤️<b>${hr?healthFmt('heart',hr.value):'—'}</b><small>heart</small></span>
  <span>⚖️<b>${w?healthFmt('weight',w.value):'—'}</b><small>weight</small></span></span>
  <small class="healthsub">${any?esc(healthLastSyncText())+' · via Muse / manual':'No health data yet · Tap to connect or add manually'}</small></button>`}
 function healthConnectHtml(){const hs=healthSettings();
@@ -1100,7 +1094,7 @@ function healthConnectHtml(){const hs=healthSettings();
  <p class="privacywarn">ℹ️ This web app cannot directly read Apple Health or Android Health Connect. So sync works through Muse and your private Drive, or later through the native app. Manual entry is always available.</p>
  <label class="healthsrc"><input type="radio" name="healthSource" value="apple" ${src==='apple'?'checked':''}><span><b>🍎 Apple Health via Muse</b><small>Recommended for iPhone · Apple Health → Muse → Private Drive → Family One</small></span></label>
  <label class="healthsrc"><input type="radio" name="healthSource" value="android" ${src==='android'?'checked':''}><span><b>🤖 Android Health Connect</b><small>Same Muse / private Drive route now · direct later in native app</small></span></label>
- <label class="healthsrc"><input type="radio" name="healthSource" value="manual" ${src==='manual'?'checked':''}><span><b>✍️ Manual entry only</b><small>Type steps, sleep, heart rate and weight yourself</small></span></label>
+ <label class="healthsrc"><input type="radio" name="healthSource" value="manual" ${src==='manual'?'checked':''}><span><b>✍️ Manual entry only</b><small>Type steps and weight yourself</small></span></label>
  <h3>What to sync</h3>
  ${Object.entries(HEALTH_METRICS).map(([m,meta])=>`<label class="toggle healthtoggle"><input type="checkbox" data-health-toggle="${m}" ${hs.toggles[m]?'checked':''}> ${meta.icon} ${meta.label}</label>`).join('')}
  <button type="button" class="primary" id="healthConnectBtn">${hs.enabled?'Save health sync settings':'Connect health sync'}</button>
@@ -1117,7 +1111,7 @@ function healthDashboardHtml(){const member=healthMember(),today=localToday();
  const maxStep=Math.max(...stepVals,1),avgStep=stepVals.filter(Boolean).length?Math.round(stepVals.reduce((a,b)=>a+b,0)/stepVals.filter(Boolean).length):0;
  const recent=[...healthEntries(member)].sort((a,b)=>String(b.date).localeCompare(String(a.date))||((b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0))).slice(0,14);
  if(!healthEntries(member).length)return `<div class="settingsbox healthbox healthEmpty"><h3>❤️ No health data yet</h3>
-  <p class="hint">Connect Apple Health via Muse, or add steps, sleep, heart rate and weight manually. Connecting is optional — your medical records below stay unchanged.</p>
+  <p class="hint">Connect Apple Health via Muse, or add steps and weight manually. Connecting is optional — your medical records below stay unchanged.</p>
   <button type="button" class="primary" id="healthConnectOpen">Connect health sync</button>
   <button type="button" class="ghost" id="healthManualBtn">Add manually</button></div>`;
  return `<div class="settingsbox healthbox"><div class="healthhead"><b>❤️ Health · ${esc(member)}</b><span>${healthSettings().enabled?'Synced ✓':'Manual / synced entries'}</span></div>
@@ -1197,13 +1191,13 @@ function render(){
   ${card('settings','🔄','Family Sync',esc(syncHomeLine()),syncState.familyId?(syncState.role==='master'?'👑 You are master admin':'Member · only master can delete'):'Tap to sign in / join family')}
   ${card('docs','📁','Documents',db.docs.length?esc(db.docs[0].name):'No documents yet',db.docs.length?`${db.docs.length} documents saved`:'Tap to add document')}
   ${card('reminders','🔔','Reminders',`${db.reminders.filter(r=>!r.done).length} pending`,nextRem?esc(nextRem.name):'All done ✓')}
-  ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',(db.health&&db.health.length?'Health synced ✓ · ':'')+(db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record'))}
+  ${card('medical','🏥','Medical',db.medical[0]?esc(medTitle(db.medical[0])):'No records yet',((db.health||[]).some(x=>x&&(x.metric==='steps'||x.metric==='weight'))?'Health synced ✓ · ':'')+(db.medical[0]?esc(medSub(db.medical[0])):'Tap to add medical record'))}
   ${card('school','🎒','School',db.school[0]?esc(schoolTitle(db.school[0])):'No notes yet',hwPending().length?hwPending().length+' homework pending'+(hwT.length?' · '+hwT.length+' today':''):(db.school[0]?esc(schoolSub(db.school[0])):'Tap to add school note'))}
   ${(db.sections||[]).map(sec=>{const l=customList(sec.id);
    return `<button class="card" data-section="${esc(sec.id)}"><span class="cardicon">${esc(sec.icon||'📂')}</span><b>${esc(sec.name)}</b><small>${l.length?esc(l[0].name):'No records yet'}</small><small>${l.length?l.length+' record'+(l.length>1?'s':''):'Tap to add'}${sec.driveFolderId?' · 📁 Drive folder ✓':sec.driveFolderPending?' · 📁 Drive folder pending':''}</small><em>Open ›</em></button>`}).join('')}
   <button class="card" data-add-section="1"><span class="cardicon">➕</span><b>New section</b><small>Create your own section</small><small>e.g. Vehicles, Loans, Property…</small><em>Create ›</em></button>
   <button class="card billscard" data-go="money"><span class="cardicon">🧾</span><span class="billtext"><b>Bills &amp; EMI</b><small>${db.bills.length?db.bills.length+' bills/EMIs · '+fmt(db.bills.filter(b=>billRepeat(b)==='monthly').reduce((a,b)=>a+(+b.amount||0),0))+' monthly'+(due7.length?' · '+fmt(due7Total)+' due in 7 days':' · nothing due in 7 days'):(emi.length?emi.length+' EMI entries · '+fmt(emiTotal)+' monthly · tap to set due dates':'No bills yet · Tap to add bill / EMI')}</small></span><em>Pay ›</em></button>
-  </div><p class="footer">Family One v44 · Data saved on this phone + your Google Drive backup</p>`}
+  </div><p class="footer">Family One v45 · Data saved on this phone + your Google Drive backup</p>`}
  if(screen==='money'){const ym=selMonth(),mt=monthTotalsFor(ym);
   const mf=[['all','All'],['income','Income'],['expense','Expense'],['emi','EMI']];
   const usedCats=(()=>{const seen=new Set(),out=[];
@@ -1411,7 +1405,7 @@ function render(){
  <button type="button" class="primary" id="masterExecute" disabled>▶ Execute Import</button></div>
  <button class="ghost" id="settingsBackup">File backup / restore (JSON)</button>
  <div class="settingsbox"><h3>🔄 App update</h3>
- <p>Current version: <b>Family One v44</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
+ <p>Current version: <b>Family One v45</b>. Home-screen bookmark updates automatically: the app checks for a new version when opened, and shows “Update available” here and on Home. Your data is kept during update.</p>
  <p id="updateStatus" role="status" aria-live="polite">${updateStatusText()}</p>
  <button type="button" class="primary" id="checkUpdate">🔄 Check for update</button></div>
  <div class="settingsbox"><h3>📲 Install &amp; data safety</h3>
@@ -1420,9 +1414,9 @@ function render(){
  <p>Your data: ${db.money.length} money · ${db.bills.length} bills · ${db.people.length} family · ${db.docs.length} documents · ${db.reminders.length} reminders · ${db.medical.length} medical · ${(db.health||[]).length} health · ${db.school.length} school · ${db.homework.length} homework · ${customRecordCount()} in ${(db.sections||[]).length} sections (${(db.sections||[]).map(x=>esc(x.name)).join(', ')}) · ${db.trash.length} in trash.</p>
  <p>Data lives on this phone. Google Drive backup / JSON export keeps a safe copy. Before deleting the home-screen app or clearing Safari data, back up first — deleting can remove phone data.</p>
  <button type="button" class="ghost" id="showGuide">Show start-here guide again</button>
- <p class="footer">Family One v44</p></div>`}
+ <p class="footer">Family One v45</p></div>`}
  if(screen==='trash'){h=`<p class="hint">Deleted items stay here 30 days, then are removed automatically. Deleting here only removes the app record — the Drive file/folder itself is never deleted by Family One.</p>`+
-  (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash,t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
+  (canDelete()?'':'<p class="privacywarn">🔒 Only the master admin can restore or delete forever.</p>')+rows(db.trash.filter(t=>!(t.kind==='health'&&t.item&&!['steps','weight'].includes(t.item.metric))),t=>`<div class="row"><span>🗑️ ${esc(t.item?.name||'Item')}<small>${esc(kindLabel(t.kind))} · deleted ${new Date(t.deletedAt).toLocaleString('en-IN')}</small></span>${canDelete()?`<span class="rowactions"><button type="button" class="smallbtn" data-trash-restore="${esc(t.id)}">Restore</button><button type="button" class="smallbtn acticon danger" data-trash-del="${esc(t.id)}" aria-label="Delete forever" title="Delete forever">🗑️</button></span>`:'<span>🔒 Master only</span>'}</div>`,'Trash is empty ✓')}
  app.innerHTML=h;
  document.getElementById('nav').innerHTML=
   `<button data-go="home" class="${screen==='home'?'on':''}">🏠<span>Home</span></button>
@@ -1799,9 +1793,8 @@ function openAdd(kind,editId,prefill){
  <label>Emergency contact</label><input id="fEmergency" value="${editing?esc(editing.emergency||''):''}" placeholder="Name and phone">
  <label>Note</label><textarea id="fNote" rows="2" placeholder="Anything useful">${editing?esc(editing.note||''):''}</textarea>`
  :kind==='health'?`<label>Family member</label>${memberSelect('fMember',editing?(editing.member||''):(prefill||healthMember()))}
- <label>Health item</label><select id="fHealthMetric">${Object.entries(HEALTH_METRICS).map(([m,meta])=>`<option value="${m}" ${editing&&editing.metric===m?'selected':''}>${meta.icon} ${meta.label} (${m==='sleep'?'hours + minutes below':meta.unit})</option>`).join('')}</select>
- <div id="fHealthSleepBox" ${editing&&editing.metric==='sleep'?'':'hidden'}><label>Sleep hours</label><input id="fHealthHours" type="number" inputmode="numeric" min="0" max="24" value="${editing&&editing.metric==='sleep'?Math.floor(editing.value/60):''}"><label>Sleep minutes</label><input id="fHealthMins" type="number" inputmode="numeric" min="0" max="59" value="${editing&&editing.metric==='sleep'?Math.round(editing.value%60):''}"></div>
- <div id="fHealthValueBox" ${editing&&editing.metric==='sleep'?'hidden':''}><label id="fHealthValueLabel">Value</label><input id="fHealthValue" type="number" inputmode="decimal" step="any" min="0" value="${editing&&editing.metric!=='sleep'?esc(editing.value):''}" placeholder="e.g. 5000 steps / 72 bpm / 78.4 kg"></div>
+ <label>Health item</label><select id="fHealthMetric">${Object.entries(HEALTH_METRICS).map(([m,meta])=>`<option value="${m}" ${editing&&editing.metric===m?'selected':''}>${meta.icon} ${meta.label} (${meta.unit})</option>`).join('')}</select>
+ <div id="fHealthValueBox"><label id="fHealthValueLabel">Value</label><input id="fHealthValue" type="number" inputmode="decimal" step="any" min="0" value="${editing&&HEALTH_METRICS[editing.metric]?esc(editing.value):''}" placeholder="e.g. 5000 steps / 78.4 kg"></div>
  <label>Date</label><input id="fHealthDate" type="date" value="${editing?esc(editing.date||''):localToday()}">
  <label>Note (optional)</label><textarea id="fNote" rows="2" placeholder="Optional note">${editing?esc(editing.note||''):''}</textarea>
  <p class="hint">Manual entry corrects synced data for the same member, date and item. Sync will not overwrite it.</p>`
@@ -1873,10 +1866,7 @@ function openAdd(kind,editId,prefill){
  const close=()=>{sheet.hidden=true;document.body.classList.remove('sheetopen')};
  document.getElementById('fCancel').onclick=close;
  if(kind==='health'){const ms=document.getElementById('fHealthMetric');
-  const syncHealthForm=()=>{const sleep=ms.value==='sleep';
-   document.getElementById('fHealthSleepBox').hidden=!sleep;
-   document.getElementById('fHealthValueBox').hidden=sleep;
-   document.getElementById('fHealthValueLabel').textContent='Value ('+HEALTH_METRICS[ms.value].unit+')'};
+  const syncHealthForm=()=>{document.getElementById('fHealthValueLabel').textContent='Value ('+HEALTH_METRICS[ms.value].unit+')'};
   ms.onchange=syncHealthForm;syncHealthForm()}
  if(kind==='money'){const e=document.getElementById('segE'),i=document.getElementById('segI'),
    catSel=document.getElementById('fCategory'),catCustom=document.getElementById('fCategoryCustom'),
@@ -2095,9 +2085,7 @@ function openAdd(kind,editId,prefill){
   if(kind==='health'){const member=memberValue('fMember')||healthMember(),
    metric=document.getElementById('fHealthMetric').value,
    date=document.getElementById('fHealthDate').value||localToday();
-   let value;if(metric==='sleep'){const hh=+document.getElementById('fHealthHours').value||0,mm=+document.getElementById('fHealthMins').value||0;
-    if(hh<0||hh>24||mm<0||mm>59)return toast('Enter sleep hours 0-24 and minutes 0-59');value=hh*60+mm}
-   else value=+document.getElementById('fHealthValue').value;
+   if(!HEALTH_METRICS[metric])return toast('Choose Steps or Weight');const value=+document.getElementById('fHealthValue').value;
    if(!(value>=0)||value===''||isNaN(value))return toast('Enter a valid health value');
    if(metric!=='steps'&&!(value>0))return toast('Enter a value more than 0');
    const vals={name:HEALTH_METRICS[metric].label+' — '+healthFmt(metric,value),member,metric,value,
@@ -2633,7 +2621,7 @@ function driveStatusText(){return driveMsg||(driveBusy?'Backing up everything to
  :'Not connected. Tap Backup and choose your Google account.')}
 function setDriveMsg(t){driveMsg=t||'';const el=document.getElementById('driveStatus');if(el)el.textContent=driveStatusText()}
 function backupObject(){const data=clone(db);if(data.settings){delete data.settings.lock;delete data.settings.biometric} // PIN + face unlock never leave this phone
- return{app:'Family One',version:44,exportedAt:new Date().toISOString(),data}}
+ return{app:'Family One',version:45,exportedAt:new Date().toISOString(),data}}
 function backupPreview(raw){const d=(raw&&raw.data&&typeof raw.data==='object')?raw.data:raw;
  if(!d||typeof d!=='object')throw new Error('bad_backup');
  const counts=COLLECTIONS.map(k=>k+': '+((d[k]||[]).length)).join(', ')+
@@ -2668,7 +2656,7 @@ function mergeBackup(raw){
    const l=customList(secId),ids=new Set(l.map(x=>x&&x.id));
    (Array.isArray(incoming.custom[secId])?incoming.custom[secId]:[]).forEach(x=>{
     if(x&&typeof x==='object'&&!ids.has(x.id)){l.push(x);added++}})}
- for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=44;
+ for(const k of Object.keys(incoming))if(k!=='version'&&!(k in db))db[k]=incoming[k];db.version=45;
  if(!Array.isArray(db.health))db.health=[];
  if(!Array.isArray(db.bills))db.bills=[];if(!Array.isArray(db.trash))db.trash=[];
  return added}
@@ -3410,7 +3398,7 @@ function mergeInboxRecords(records){
    out.added++;out.addedBills++;continue}
   if(kind==='health'){const metric=String(r.metric||'').toLowerCase(),date=String(r.date||'').trim(),
     member=String(r.member||r.owner||'Seenu').trim()||'Seenu',value=+r.value;
-   if(!externalId||!HEALTH_METRICS[metric]||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!(value>=0)){out.invalid++;continue}
+   if(metric&&!HEALTH_METRICS[metric]){out.ignored++;continue} if(!externalId||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!(value>=0)){out.invalid++;continue}
    const hs=healthSettings();
    if(hs.configured&&(!hs.enabled||hs.toggles[metric]===false)){out.ignored++;continue}
    if(tomb.has(externalId)){out.duplicates++;continue}
