@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=49; // v49: Family Sync version label uses APP_VERSION (was hardcoded web v46); v48 data preserved
+const APP_VERSION=50; // v50: Yasodha member-sync fix (syncMeta.allowed reset crash, name matching, legacy records); data preserved
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -149,11 +149,18 @@ syncState={familyId:String(syncState.familyId||''),role:String(syncState.role||'
  lastSyncedAt:+syncState.lastSyncedAt||0,pending:syncState.pending===true,
  userEmail:String(syncState.userEmail||''),userName:String(syncState.userName||''),
  pendingJoinCode:String(syncState.pendingJoinCode||'')};
-let syncMeta={hashes:{},stamps:{},data:{},cols:{},allowed:{}};
+let syncMeta={hashes:{},stamps:{},data:{},cols:{},allowed:{},legacy:{}};
 try{const m=JSON.parse(localStorage.getItem(SYNC_META_KEY));if(m&&typeof m==='object')
- syncMeta={hashes:m.hashes||{},stamps:m.stamps||{},data:m.data||{},cols:m.cols||{},allowed:m.allowed||{}}}catch{}
+ syncMeta={hashes:m.hashes||{},stamps:m.stamps||{},data:m.data||{},cols:m.cols||{},allowed:m.allowed||{},legacy:m.legacy||{}}}catch{}
+// v50: joining/resetting used to drop syncMeta.allowed, then the first
+// member upload crashed in localSyncRecords() with a generic "(error)".
+function ensureSyncMeta(){if(!syncMeta||typeof syncMeta!=='object')syncMeta={};
+ for(const k of['hashes','stamps','data','cols','allowed','legacy'])
+  if(!syncMeta[k]||typeof syncMeta[k]!=='object'||Array.isArray(syncMeta[k]))syncMeta[k]={};
+ return syncMeta}
+const resetSyncMeta=()=>{syncMeta={hashes:{},stamps:{},data:{},cols:{},allowed:{},legacy:{}};saveSyncMeta()};
 const saveSyncState=()=>{try{localStorage.setItem(SYNC_KEY,JSON.stringify(syncState))}catch{}};
-const saveSyncMeta=()=>{try{localStorage.setItem(SYNC_META_KEY,JSON.stringify(syncMeta))}catch{}};
+const saveSyncMeta=()=>{ensureSyncMeta();try{localStorage.setItem(SYNC_META_KEY,JSON.stringify(syncMeta))}catch{}};
 try{const joinParam=new URLSearchParams(location.search).get('join');
  if(joinParam){syncState.pendingJoinCode=joinParam.trim().toUpperCase();saveSyncState()}}catch{}
 const canDelete=()=>!permPreviewAs&&(!syncState.familyId||syncState.role==='master');
@@ -198,9 +205,26 @@ function permProfileForUid(uid){const p=permSettings();
  if(p.memberMap[uid])return p.memberMap[uid];
  const m=(typeof syncMembers!=='undefined'?syncMembers:[]).find(x=>x.uid===uid);
  if(!m)return'';
+ const people=permPeople();
  const cand=[m.name,m.displayName,String(m.email||'').split('@')[0].replace(/[._-]+/g,' ')];
- for(const c of cand){const hit=permPeople().find(n=>permKey(n)===permKey(c));if(hit)return hit}
+ for(const c of cand){const hit=people.find(n=>permKey(n)===permKey(c));if(hit)return hit}
+ // v50: Google name "Yasodha Seenu" / email yasoseenu@ must match profile
+ // "Yasodha" — first-token and email-prefix matching, only when unambiguous.
+ const tokens=new Set(cand.flatMap(c=>permNorm(c).split(' ').filter(Boolean)));
+ const emailLocal=permNorm(String(m.email||'').split('@')[0]).replace(/ /g,'');
+ const hits=people.filter(n=>{const nk=permKey(n),first=permNorm(n).split(' ')[0];
+  return tokens.has(first)||tokens.has(nk)||(emailLocal&&first&&emailLocal.startsWith(first))});
+ if(hits.length===1)return hits[0];
  return String(m.name||'').trim()}
+function permAutoLinkMembers(){if(syncState.role!=='master')return false;
+ const p=permSettings();let changed=false;
+ for(const m of (typeof syncMembers!=='undefined'?syncMembers:[])){
+  if(!m||!m.uid||m.role==='master'||p.memberMap[m.uid])continue;
+  const profile=permProfileForUid(m.uid);
+  if(profile&&permPeople().some(n=>permKey(n)===permKey(profile))){
+   p.memberMap[m.uid]=profile;changed=true}}
+ if(changed){p.updatedAt=Date.now();saveLocal()}
+ return changed}
 function permViewerName(){if(permPreviewAs)return permPreviewAs;
  if(syncState.familyId&&syncState.role!=='master'){
   const uid=(typeof fbUser!=='undefined'&&fbUser)?fbUser.uid:'';
@@ -237,6 +261,8 @@ function visList(kind,list){const src=list||(String(kind).startsWith('custom:')
  if(permIsMasterViewer())return[...src];
  return src.filter(x=>permRecordVisible(kind,x))}
 function permMasterUid(){if(typeof syncFamily!=='undefined'&&syncFamily&&syncFamily.masterUid)return syncFamily.masterUid;
+ const mm=(typeof syncMembers!=='undefined'?syncMembers:[]).find(x=>x&&x.role==='master');
+ if(mm&&mm.uid)return mm.uid;
  if(syncState.role==='master'&&typeof fbUser!=='undefined'&&fbUser)return fbUser.uid;return''}
 function permAllowedUids(kind,rec){const out=new Set();const mu=permMasterUid();if(mu)out.add(mu);
  const members=(typeof syncMembers!=='undefined'?syncMembers:[]);
@@ -375,7 +401,7 @@ function permInstallVisSave(kind,editing){const sel=document.getElementById('fVi
   return r}}
 window.FamilyOnePermissions={permCardVisible,permProfileVisible,permRecordVisible,visList,
  permViewerName,permIsMasterViewer,permAllowedUids,permSummary,permPeople,
- getPreview:()=>permPreviewAs,_setPreviewForTest:n=>{permPreviewAs=n||''}};
+ getPreview:()=>permPreviewAs,_setPreviewForTest:n=>{permPreviewAs=n||''},permProfileForUid,permAutoLinkMembers};
 
 const stableStringify=v=>{if(v===null||typeof v!=='object')return JSON.stringify(v);
  if(Array.isArray(v))return '['+v.map(stableStringify).join(',')+']';
@@ -391,7 +417,8 @@ const inviteLink=code=>location.origin+location.pathname+'?join='+encodeURICompo
 let fb=null,fbUser=null,syncMembers=[],syncFamily=null,syncUnsubs=[],syncTimer=null,
  syncBusy=false,syncQueued=false,syncStatusMsg='',syncFirstRecords=false,syncJoinMerge=false,
  syncMembersSeen=false,syncInitStarted=false,syncAuthBusy=false,syncAuthChecking=true,
- syncShowPopupRetry=false,syncInitPromise=null,fbLoadPromise=null,syncAuthToastShown=false;
+ syncShowPopupRetry=false,syncInitPromise=null,fbLoadPromise=null,syncAuthToastShown=false,
+ syncRemoteReady=false,syncLegacyChecked=false,syncLegacyBusy=false,syncMemberSignature='';
 const AUTH_PENDING_KEY='familyOneAuthPendingV1';
 const isIOSorSafari=()=>{const ua=navigator.userAgent||'';
  return /iP(hone|ad|od)/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)||
@@ -551,7 +578,7 @@ async function adoptMasterFamily(){
  if(!snap.empty){const d=snap.docs[0],data=d.data();
   syncState.familyId=d.id;syncState.role='master';syncState.familyName=data.name||'';
   syncState.inviteCode=data.inviteCode||syncState.inviteCode;saveSyncState();
-  syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta();
+  resetSyncMeta();
   startSyncListeners();toast('👑 Welcome back, master admin')}}
 async function syncSignIn(mode){
  if(syncAuthBusy)return;
@@ -646,7 +673,7 @@ async function syncCreateFamily(){
    {familyId:famRef.id,familyName:name,createdBy:fbUser.uid,active:true,createdAt:Date.now()});
   syncState.familyId=famRef.id;syncState.role='master';syncState.inviteCode=code;
   syncState.familyName=name;syncState.pendingJoinCode='';saveSyncState();
-  syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta();
+  resetSyncMeta();
   if(!db.settings.familyName){db.settings.familyName=name;saveLocal()}
   setSyncStatus('');startSyncListeners();
   await uploadLocalChanges(true);
@@ -669,17 +696,25 @@ async function syncJoinFamily(){
   if(memSnap.exists())role=memSnap.data().role||'member';
   else await f.fsM.setDoc(memRef,{email:fbUser.email||'',name:fbUser.displayName||'',
    role:'member',inviteCode:code,joinedAt:Date.now()});
-  if(syncState.familyId!==familyId){syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta()}
+  if(syncState.familyId!==familyId)resetSyncMeta()
   syncState.familyId=familyId;syncState.role=role;syncState.inviteCode=code;
   syncState.familyName=inv.familyName||'';syncState.pendingJoinCode='';saveSyncState();
   syncJoinMerge=true;setSyncStatus('');startSyncListeners();
   toast('✅ Joined family — syncing records');render();
  }catch(e){syncWriteError(e,'join family')}}
-function syncWriteError(e,what){
- const code=e&&e.code||'';
+function syncErrorText(e,what){
+ const code=String(e&&e.code||''),msg=String(e&&e.message||e||'unknown error').slice(0,220);
  if(code==='permission-denied')
-  setSyncStatus('⚠️ Permission denied to '+what+'. Master admin must publish Firestore rules (Firebase Console → Firestore → Rules) and add seenukaniappan.github.io to Authentication authorized domains.');
- else setSyncStatus('Could not '+what+' ('+(code||'error')+'). Check internet and try again.');
+  return '⚠️ Could not '+what+': permission denied. Master: open Family One v50, tap Sync now to share records, then publish the v50 Firestore rules. Member: update to v50/APK 1.50 and tap Sync now again.';
+ if(code==='failed-precondition')
+  return '⚠️ Could not '+what+': Firestore needs an index ('+msg+'). Master: open the index link in Firebase Console → Firestore → Indexes, create it, wait until Enabled, then Sync now.';
+ if(code==='unavailable'||code==='deadline-exceeded'||/offline|network/i.test(msg))
+  return '⚠️ Could not '+what+': phone appears offline ('+(code||msg)+'). Check internet and tap Sync now.';
+ if(code==='unauthenticated')
+  return '⚠️ Could not '+what+': Google sign-in expired. Sign out, sign in again, then Sync now.';
+ return '⚠️ Could not '+what+' ('+(code||'error')+'): '+msg}
+function syncWriteError(e,what){
+ setSyncStatus(syncErrorText(e,what));
  if(screen==='settings')render()}
 async function syncLeaveFamily(){
  if(syncState.role==='master'){toast('Master admin cannot leave');return}
@@ -687,7 +722,7 @@ async function syncLeaveFamily(){
  try{if(fb&&fbUser)await fb.fsM.deleteDoc(fb.fsM.doc(fb.fs,'families',syncState.familyId,'members',fbUser.uid))}catch(e){}
  stopSyncListeners();
  syncState.familyId='';syncState.role='';syncState.inviteCode='';syncState.pending=false;saveSyncState();
- syncMeta={hashes:{},stamps:{},data:{},cols:{}};saveSyncMeta();syncMembers=[];
+ resetSyncMeta();syncMembers=[];
  toast('Left family — data stays on this phone');render()}
 async function syncRemoveMember(uid){
  if(syncState.role!=='master')return;
@@ -706,7 +741,8 @@ async function syncRegenInvite(){
  }catch(e){syncWriteError(e,'create invite code')}}
 function startSyncListeners(){
  if(!fb||!fbUser||!syncState.familyId)return;
- stopSyncListeners();syncFirstRecords=true;
+ stopSyncListeners();syncFirstRecords=true;ensureSyncMeta();
+ syncRemoteReady=syncState.role==='master';syncLegacyChecked=false;
  const f=fb,fid=syncState.familyId;
  syncUnsubs.push(f.fsM.onSnapshot(f.fsM.doc(f.fs,'families',fid),snap=>{
   if(!snap.exists())return;syncFamily=snap.data();
@@ -725,7 +761,14 @@ function startSyncListeners(){
    stopSyncListeners();syncState.familyId='';syncState.role='';syncState.pending=false;
    saveSyncState();syncMembers=[];toast('Removed from family sync by master admin');render();return}
   syncMembersSeen=true;
-  if(syncState.role==='master')scheduleSyncUpload(); // v48: restamp allowedUids for joined members
+  if(syncState.role==='master'){
+   const linked=permAutoLinkMembers();
+   const sig=syncMembers.map(m=>m.uid+':'+m.role).sort().join('|');
+   const changed=sig!==syncMemberSignature;syncMemberSignature=sig;
+   // v50: a newly joined member must be added to allowedUids on every
+   // record — force a full restamp, not only changed-hash records.
+   if(changed||linked)setTimeout(()=>uploadLocalChanges(true).catch(()=>{}),300);
+   else scheduleSyncUpload()}
   if(screen==='settings'||screen==='permissions')render();
  },e=>syncWriteError(e,'read members')));
  const recordsRef=syncState.role==='master'
@@ -734,31 +777,90 @@ function startSyncListeners(){
     f.fsM.where('allowedUids','array-contains',fbUser.uid));
  syncUnsubs.push(f.fsM.onSnapshot(recordsRef,snap=>{
   const docs=snap.docs.map(d=>({id:d.id,...d.data()}));
-  applyRemoteDocs(docs);
-  // v48: a record that disappears from a member's allowed query was hidden
-  // by Master (or deleted) — remove the stale local copy, never keep it.
-  if(syncState.role!=='master'&&!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites){
-   const present=new Set(docs.map(d=>d.id));let removed=false;
-   for(const key of Object.keys(syncMeta.hashes)){
-    if(present.has(key)||syncMeta.cols[key]==='settings')continue;
-    const col=syncMeta.cols[key],rid=syncMeta.data[key]&&syncMeta.data[key].id;
-    if(col==='sections')db.sections=db.sections.filter(x=>x.id!==rid);
-    else if(col==='custom'){const sid=syncMeta.data[key]&&syncMeta.data[key].sectionId;
-     if(Array.isArray(db.custom[sid]))db.custom[sid]=db.custom[sid].filter(x=>x.id!==rid)}
-    else if(Array.isArray(db[col]))db[col]=db[col].filter(x=>x.id!==rid);
-    delete syncMeta.hashes[key];delete syncMeta.data[key];delete syncMeta.allowed[key];
-    removed=true}
-   if(removed){saveSyncMeta();saveLocal();
-    if(document.getElementById('sheet').hidden)render()}}
-  syncState.pending=snap.metadata.hasPendingWrites||syncState.pending&&syncBusy;
-  if(!snap.metadata.hasPendingWrites)syncState.lastSyncedAt=Date.now();
-  saveSyncState();
-  if(syncFirstRecords){syncFirstRecords=false;syncJoinMerge=false;
-   uploadLocalChanges(false).catch(()=>{})}
-  const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusText();
+  handleRecordsSnapshot(docs,snap.metadata);
  },e=>syncWriteError(e,'sync records')));
 }
+function removeLocalSyncRecord(key){ensureSyncMeta();
+ const col=syncMeta.cols[key],rid=syncMeta.data[key]&&syncMeta.data[key].id;
+ if(col==='sections')db.sections=db.sections.filter(x=>x.id!==rid);
+ else if(col==='custom'){const sid=syncMeta.data[key]&&syncMeta.data[key].sectionId;
+  if(Array.isArray(db.custom[sid]))db.custom[sid]=db.custom[sid].filter(x=>x.id!==rid)}
+ else if(col&&col!=='settings'&&Array.isArray(db[col]))db[col]=db[col].filter(x=>x.id!==rid);
+ delete syncMeta.hashes[key];delete syncMeta.data[key];
+ delete syncMeta.allowed[key];delete syncMeta.legacy[key]}
+function legacyDocVisible(r){if(!r)return false;
+ if(r.collection==='settings')return true;
+ const viewer=permViewerName();
+ if(r.deleted)return !!(syncMeta.data[r.id]||syncMeta.hashes[r.id]);
+ if(r.collection==='sections')return permCardVisibleFor('custom:'+(r.data&&r.data.id),viewer);
+ if(r.collection==='custom')return permCardVisibleFor('custom:'+(r.data&&r.data.sectionId),viewer)&&
+  permRecordVisibleFor('custom:'+(r.data&&r.data.sectionId),r.data,viewer);
+ return permRecordVisibleFor(r.collection,r.data,viewer)}
+async function memberLegacyFallback(primaryDocs){
+ // v50 compatibility: records uploaded before v48 have no allowedUids, so
+ // the member array-contains query cannot see them. Before the new rules
+ // are published, one whole-collection read (allowed by the old published
+ // rules) imports the visible legacy records. After new rules publish,
+ // that read is permission-denied and the allowedUids query is authoritative.
+ if(syncState.role==='master'||syncLegacyChecked||syncLegacyBusy||!fb||!fbUser)return;
+ syncLegacyChecked=true;syncLegacyBusy=true;ensureSyncMeta();
+ const primaryIds=new Set((primaryDocs||[]).map(d=>d.id));
+ try{
+  const snap=await fb.fsM.getDocs(fb.fsM.collection(fb.fs,'families',syncState.familyId,'records'));
+  const all=snap.docs.map(d=>({id:d.id,...d.data()}));
+  // Settings first so permissions/memberMap decide what may be kept locally.
+  applyRemoteDocs(all.filter(r=>r.collection==='settings'));
+  const visible=all.filter(r=>r.collection!=='settings'&&legacyDocVisible(r));
+  const visibleIds=new Set(visible.map(r=>r.id));
+  let removed=false;
+  for(const key of Object.keys(syncMeta.legacy)){
+   if(!visibleIds.has(key)){removeLocalSyncRecord(key);removed=true}}
+  for(const r of visible)if(!primaryIds.has(r.id))syncMeta.legacy[r.id]=1;
+  applyRemoteDocs(visible);
+  if(removed)saveLocal();
+  saveSyncMeta();
+  const legacyCount=visible.filter(r=>!primaryIds.has(r.id)).length;
+  if(legacyCount)setSyncStatus('✅ Synced '+legacyCount+' older shared record(s). Master: tap Sync now in v50 to stamp sharing for future sync.');
+ }catch(e){
+  if(e&&e.code==='permission-denied'){
+   // New rules are active: hidden/legacy records are server-blocked.
+   // Drop stale legacy copies not in the allowed query, then rely on it.
+   let removed=false;
+   for(const key of Object.keys(syncMeta.legacy))
+    if(!primaryIds.has(key)){removeLocalSyncRecord(key);removed=true}
+   if(removed){saveLocal();saveSyncMeta()}
+   if(!primaryDocs||!primaryDocs.length)
+    setSyncStatus('⚠️ No records are shared with this account yet. Master: open Family One v50 → Settings → Family Sync → Sync now, link this member in Member Permissions, then member taps Sync now.');
+  }else syncWriteError(e,'sync older records');
+ }finally{syncLegacyBusy=false;syncRemoteReady=true;
+  if(syncFirstRecords){syncFirstRecords=false;syncJoinMerge=false;
+   uploadLocalChanges(false).catch(()=>{})}
+  if(document.getElementById('sheet')?.hidden)render()}}
+function handleRecordsSnapshot(docs,metadata){
+ ensureSyncMeta();metadata=metadata||{};
+ applyRemoteDocs(docs);
+ if(syncState.role!=='master'&&!metadata.fromCache&&!metadata.hasPendingWrites){
+  const present=new Set(docs.map(d=>d.id));let removed=false;
+  for(const key of Object.keys(syncMeta.hashes)){
+   if(present.has(key)||syncMeta.cols[key]==='settings'||syncMeta.legacy[key])continue;
+   removeLocalSyncRecord(key);removed=true}
+  if(removed){saveSyncMeta();saveLocal();
+   if(document.getElementById('sheet')?.hidden)render()}}
+ syncState.pending=!!metadata.hasPendingWrites||(syncState.pending&&syncBusy);
+ if(!metadata.hasPendingWrites)syncState.lastSyncedAt=Date.now();
+ saveSyncState();
+ if(syncState.role==='master'){
+  syncRemoteReady=true;
+  if(syncFirstRecords){syncFirstRecords=false;syncJoinMerge=false;
+   uploadLocalChanges(false).catch(()=>{})}}
+ else if(!syncLegacyChecked&&!metadata.fromCache){
+  memberLegacyFallback(docs).catch(()=>{})}
+ else if(syncRemoteReady&&syncFirstRecords){
+  syncFirstRecords=false;syncJoinMerge=false;uploadLocalChanges(false).catch(()=>{})}
+ const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusText()}
+
 function localSyncRecords(){
+ ensureSyncMeta();
  const out={},isMaster=syncState.role==='master';
  const allowedFor=(key,kind,rec)=>{ // members preserve server access list; only Master recomputes it
   if(!isMaster&&Array.isArray(syncMeta.allowed[key])&&syncMeta.allowed[key].length)
@@ -769,6 +871,9 @@ function localSyncRecords(){
    if(item&&item.id){const key=col+'_'+item.id;
     out[key]={collection:col,data:clone(item),allowedUids:allowedFor(key,col,item)}}}
  for(const sec of db.sections||[])if(sec&&sec.id){const key='sections_'+sec.id;
+  // v50: a member phone starts with built-in empty sections. Never upload
+  // those over the master's sections; only sections received via sync.
+  if(!isMaster&&sec.builtin&&!syncMeta.hashes[key]&&!syncMeta.data[key])continue;
   out[key]={collection:'sections',data:clone(sec),
    allowedUids:allowedFor(key,'custom:'+sec.id,{id:sec.id,name:sec.name})}}
  for(const sec of db.sections||[])for(const item of db.custom[sec.id]||[])
@@ -780,6 +885,7 @@ function localSyncRecords(){
   allowedUids:allowedFor('settings_family','settings',{})};
  return out}
 function applyRemoteDocs(docs){
+ ensureSyncMeta();
  let changed=false;
  for(const r of docs){
   if(!r||!r.id||!SYNC_COLLECTIONS.includes(r.collection)&&r.collection!=='settings')continue;
@@ -804,7 +910,7 @@ function applyRemoteDocs(docs){
    continue}
   if(!r.data||typeof r.data!=='object')continue;
   const hash=syncHash({data:r.data,allowedUids:r.allowedUids||[]});
-  if(Array.isArray(r.allowedUids))syncMeta.allowed[key]=[...r.allowedUids];
+  if(Array.isArray(r.allowedUids)){syncMeta.allowed[key]=[...r.allowedUids];delete syncMeta.legacy[key]}
   if(r.collection==='settings'){
    if(hash!==syncMeta.hashes[key]&&(syncJoinMerge||stamp>(syncMeta.stamps[key]||0))){
     if(db.settings.familyName!==(r.data.familyName||'')){
@@ -853,7 +959,12 @@ function applyRemoteDocs(docs){
   if(document.getElementById('sheet').hidden)render()}
  return changed}
 async function uploadLocalChanges(force){
+ ensureSyncMeta();
  if(!fb||!fbUser||!syncState.familyId)return false;
+ if(syncState.role!=='master'&&!syncRemoteReady){
+  syncState.pending=true;saveSyncState();
+  setSyncStatus('⏳ Waiting for shared family records… then sync will continue.');
+  return false}
  if(syncBusy){syncQueued=true;return false}
  syncBusy=true;
  try{
@@ -864,6 +975,13 @@ async function uploadLocalChanges(force){
    if(force||hash!==syncMeta.hashes[key]){
     const stamp=Math.max(now,(syncMeta.stamps[key]||0)+1);
     writes.push({key,rec,hash,stamp,deleted:false})}}
+  if(syncState.role!=='master'){
+   const mu=permMasterUid();
+   const invalid=writes.filter(w=>!mu||!(w.rec.allowedUids||[]).includes(mu));
+   if(invalid.length&&!mu){
+    syncState.pending=true;saveSyncState();
+    setSyncStatus('⏳ Waiting for family details before uploading. Tap Sync now again in a few seconds.');
+    return false}}
   // Local deletions (record gone from this phone).
   let restored=false;
   for(const key of Object.keys(syncMeta.hashes)){
@@ -886,19 +1004,34 @@ async function uploadLocalChanges(force){
    if(document.getElementById('sheet').hidden)render()}
   if(writes.length){
    syncState.pending=true;saveSyncState();
+   const payload=w=>({collection:w.rec.collection,data:w.rec.data,updatedAt:w.stamp,
+    updatedBy:fbUser.uid,deleted:w.deleted,allowedUids:w.rec.allowedUids||[fbUser.uid]});
+   const succeeded=[],failed=[];
    for(let i=0;i<writes.length;i+=400){
-    const batch=fb.fsM.writeBatch(fb.fs);
-    for(const w of writes.slice(i,i+400))
-     batch.set(fb.fsM.doc(fb.fs,'families',syncState.familyId,'records',w.key),
-      {collection:w.rec.collection,data:w.rec.data,updatedAt:w.stamp,
-       updatedBy:fbUser.uid,deleted:w.deleted,allowedUids:w.rec.allowedUids||[fbUser.uid]});
-    await batch.commit()}
-   for(const w of writes){
+    const chunk=writes.slice(i,i+400);
+    try{
+     const batch=fb.fsM.writeBatch(fb.fs);
+     for(const w of chunk)
+      batch.set(fb.fsM.doc(fb.fs,'families',syncState.familyId,'records',w.key),payload(w));
+     await batch.commit();succeeded.push(...chunk);
+    }catch(batchError){
+     // One blocked legacy record must not block every other record.
+     for(const w of chunk){
+      try{await fb.fsM.setDoc(fb.fsM.doc(fb.fs,'families',syncState.familyId,'records',w.key),payload(w));
+       succeeded.push(w)}
+      catch(e){failed.push({w,e})}}}}
+   for(const w of succeeded){
     syncMeta.stamps[w.key]=w.stamp;syncMeta.cols[w.key]=w.rec.collection;
-    if(w.deleted){delete syncMeta.hashes[w.key];delete syncMeta.data[w.key];delete syncMeta.allowed[w.key]}
+    if(w.deleted){delete syncMeta.hashes[w.key];delete syncMeta.data[w.key];
+     delete syncMeta.allowed[w.key];delete syncMeta.legacy[w.key]}
     else{syncMeta.hashes[w.key]=w.hash;syncMeta.data[w.key]=clone(w.rec.data);
-     syncMeta.allowed[w.key]=[...(w.rec.allowedUids||[])]}}
-   saveSyncMeta()}
+     syncMeta.allowed[w.key]=[...(w.rec.allowedUids||[])];delete syncMeta.legacy[w.key]}}
+   saveSyncMeta();
+   if(failed.length){
+    syncState.pending=true;saveSyncState();
+    setSyncStatus(syncErrorText(failed[0].e,'sync '+failed.length+' record(s)')+
+     ' Other records synced. Master Sync now in v50 usually fixes sharing.');
+    return false}}
   syncState.pending=false;syncState.lastSyncedAt=Date.now();saveSyncState();
   setSyncStatus('');
   const el=document.getElementById('syncStatus');if(el)el.textContent=syncStatusText();
@@ -927,9 +1060,13 @@ function bindSyncUI(){
  on('syncNow',async()=>{setSyncStatus('Syncing…');
   const f=await initSync();if(!f){toast('Sync unavailable — check internet');return}
   if(!fbUser){toast('Sign in first');render();return}
-  if(syncState.familyId&&!syncUnsubs.length)startSyncListeners();
-  const ok=await uploadLocalChanges(false);
-  toast(ok?'Synced ✓':'Sync pending — will retry when online');render()});
+  if(syncState.familyId){
+   // Re-query shared + older records on every manual sync (v50).
+   startSyncListeners();
+   for(let i=0;i<24&&syncState.role!=='master'&&!syncRemoteReady;i++)
+    await new Promise(r=>setTimeout(r,250));}
+  const ok=await uploadLocalChanges(syncState.role==='master');
+  toast(ok?'Synced ✓':(syncStatusMsg||'Sync pending — will retry when online'));render()});
  on('syncCopyCode',async()=>{toast(await copyText(syncState.inviteCode)?'Invite code copied ✓':'Code: '+syncState.inviteCode)});
  on('syncCopyLink',async()=>{toast(await copyText(inviteLink())?'Invite link copied ✓':'Link: '+inviteLink())});
  on('syncShareInvite',async()=>{
@@ -941,14 +1078,17 @@ function bindSyncUI(){
   b.onclick=()=>syncRemoveMember(b.dataset.removeMember));
 }
 window.FamilyOneSync={classifyDocumentSection,canDelete,guardDelete,makeInviteCode,inviteLink,stableStringify,buildMasterImport,executeMasterImport,ensureSection,sectionById,customList,listForKind,openAddSection,ensureSectionDriveFolder,createMissingSectionDriveFolders,sectionDriveFolderLink,getMasterImport:()=>masterImport,_setMasterImportForTest:v=>{masterImport=v},
- applyRemoteDocs,localSyncRecords,syncCardHtml,getState:()=>syncState,isIOSorSafari,
+ applyRemoteDocs,localSyncRecords,syncCardHtml,getState:()=>syncState,isIOSorSafari,uploadLocalChanges,startSyncListeners,handleRecordsSnapshot,memberLegacyFallback,syncErrorText,ensureSyncMeta,resetSyncMeta,getSyncMeta:()=>syncMeta,
  syncAuthError,setSyncStatus,getFbUser:()=>fbUser,
  _setFbUserForTest:u=>{fbUser=u;syncAuthChecking=false;syncAuthBusy=false},
  _setAuthUiForTest:patch=>{if('busy'in patch)syncAuthBusy=patch.busy;
   if('checking'in patch)syncAuthChecking=patch.checking;
   if('popupRetry'in patch)syncShowPopupRetry=patch.popupRetry;
   if('status'in patch)syncStatusMsg=patch.status},
- getDb:()=>db,_setStateForTest:(patch)=>{Object.assign(syncState,patch);saveSyncState()}};
+ getDb:()=>db,_setStateForTest:(patch)=>{Object.assign(syncState,patch);saveSyncState()},
+ _setFbForTest:v=>{fb=v},_setMembersForTest:v=>{syncMembers=v||[]},
+ _setFamilyForTest:v=>{syncFamily=v},_setRemoteReadyForTest:v=>{syncRemoteReady=!!v;syncLegacyChecked=true},
+ _getMembersForTest:()=>syncMembers};
 const fmt=n=>(+n<0?'−₹':'₹')+Math.abs(Math.round(n)).toLocaleString('en-IN');
 const balCls=n=>+n>0?'pos':+n<0?'neg':'zero';
 const signedFmt=n=>(+n>0?'+':+n<0?'−':'')+fmt(Math.abs(n));
@@ -1204,7 +1344,8 @@ const emiKey=(name,amount)=>normName(name).replace(/\bemi\b/g,'').replace(/\s+/g
 const normName=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const NAME_GROUPS=[['pranava vel','pranavavel','pranava','pranav vel','pranav'],
  ['amma','mariammal','mariyammal','k mariyammal'],['appa','kanniappan','r kanniappan'],
- ['seenu','seenu kanniyappan','k seenu','seenu kanniappan']];
+ ['seenu','seenu kanniyappan','k seenu','seenu kanniappan'],
+ ['yasodha','yasodha seenu','yasoseenu','yaso seenu'],['harini','harini seenu']];
 const nameKeys=v=>{const n=normName(v);if(!n)return[];const g=NAME_GROUPS.find(x=>x.includes(n));return g||[n]};
 const isUnassigned=v=>{const n=normName(v);return !n||n==='family'};
 // v33: canonical person key so variants (Seenu / K Seenu / Seenu Kanniyappan,

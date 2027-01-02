@@ -1,15 +1,19 @@
 rules_version = '2';
 
-// Family One v48 — Family Sync + Member Permissions (project: family-one-seenu)
-// v48: every record carries allowedUids (master + members allowed to see it,
+// Family One v50 — Family Sync + Member Permissions (project: family-one-seenu)
+// v48/v50: every record carries allowedUids (master + members allowed to see it,
 // computed by the master app from card/profile/record permissions).
 // Members query records where allowedUids array-contains their uid, and
 // these rules deny reading any record not listing them — hidden records are
 // never sent to that member's phone. Only the master may change
 // allowedUids or record visibility (_vis); members cannot widen access.
-// DEPLOY ORDER: master opens Family One v48 first (it restamps all records
-// with allowedUids), members update to v48, THEN publish these rules.
-// Publishing before members update breaks their old whole-collection query.
+// DEPLOY ORDER: master opens Family One v50 first and taps Sync now (it
+// restamps all records with allowedUids and auto-links joined members),
+// members update to v50 / APK 1.50 and tap Sync now, THEN publish these
+// rules. v50 members can read older records before publishing via a
+// one-time legacy fallback; after publishing, only allowedUids records
+// are sent. No composite index is needed for the single-field
+// allowedUids array-contains query (automatic single-field index).
 // One master admin only. Members sign in with their OWN Google account,
 // join with an invite code, can view/add/edit records, but can NEVER
 // delete: record tombstones (deleted=true), record deletes, member
@@ -116,14 +120,19 @@ service cloud.firestore {
         // allowedUids, visibility (_vis), collection, or settings, and can
         // neither delete (tombstone) nor resurrect a deleted record.
         allow update: if isMember(familyId)
-          && canSee(resource.data)
+          && (canSee(resource.data)
+              // Legacy pre-v48 record: a member who already has it locally
+              // may stamp a valid access list including master + self.
+              || (!('allowedUids' in resource.data)
+                  && request.auth.uid in request.resource.data.allowedUids))
           && request.resource.data.updatedBy == request.auth.uid
           && validAccessList(request.resource.data)
           && request.resource.data.collection == resource.data.collection
           && (isMaster(familyId) || (
                resource.data.deleted != true
                && request.resource.data.deleted != true
-               && request.resource.data.allowedUids == resource.data.allowedUids
+               && (!('allowedUids' in resource.data)
+                   || request.resource.data.allowedUids == resource.data.allowedUids)
                && request.resource.data.data.get('_vis', null)
                     == resource.data.data.get('_vis', null)
                && resource.data.collection != 'settings'));
