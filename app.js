@@ -1,6 +1,6 @@
 'use strict';
 const KEY='familyOneV1';
-const APP_VERSION=50; // v50: Yasodha member-sync fix (syncMeta.allowed reset crash, name matching, legacy records); data preserved
+const APP_VERSION=51; // v51: Google Photos Takeout Muse-assisted sync requests; data preserved
 // v37 update-check state (declared before first render; logic at file end).
 let updateInfo=null,updateChecking=false,lastUpdateCheck=0,updateCheckState='checking';
 function versionBadgeText(){
@@ -69,7 +69,7 @@ const SEED_IDS={money:['m1','m2','m3','m4','m5','m6','m7','m8','m9'],
 people:['p1','p2','p3','p4'],docs:['d1','d2','d3'],
 reminders:['r1','r2','r3','r4'],medical:['md1'],school:['s1'],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],memories:[],trash:[]};
 const isSeed=(k,x)=>!!x&&SEED_IDS[k].includes(x.id);
-const emptyDb=()=>({version:48,settings:{familyName:'',sectionsV22:true,permissions:{masterName:'Seenu',members:{},memberMap:{}},customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0},growth:{child:'',profiles:{}}},money:[],people:[],
+const emptyDb=()=>({version:48,settings:{familyName:'',sectionsV22:true,permissions:{masterName:'Seenu',members:{},memberMap:{}},customMoneyCats:{income:[],expense:[]},healthSync:{enabled:false,configured:false,source:'',member:'Seenu',toggles:{steps:true,weight:true},lastSyncedAt:0},growth:{child:'',profiles:{}},takeoutSync:{requests:[]}},money:[],people:[],
 docs:[],reminders:[],medical:[],school:[],homework:[],bills:[],health:[],growth:[],vaccines:[],milestones:[],memories:[],trash:[],
 sections:clone(DEFAULT_SECTIONS),custom:{}});
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -103,6 +103,9 @@ for(const k of ['growth','vaccines','milestones','memories'])if(!Array.isArray(d
 if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
 if(!db.settings.growth.profiles||typeof db.settings.growth.profiles!=='object')db.settings.growth.profiles={};
 if(!db.settings.permissions||typeof db.settings.permissions!=='object'||Array.isArray(db.settings.permissions))db.settings.permissions={masterName:'Seenu',members:{},memberMap:{}};
+if(!db.settings.takeoutSync||typeof db.settings.takeoutSync!=='object'||Array.isArray(db.settings.takeoutSync))db.settings.takeoutSync={requests:[]};
+if(!Array.isArray(db.settings.takeoutSync.requests))db.settings.takeoutSync.requests=[];
+db.settings.takeoutSync.requests=db.settings.takeoutSync.requests.filter(x=>x&&typeof x==='object'&&x.id);
 if(!db.settings.permissions.members||typeof db.settings.permissions.members!=='object')db.settings.permissions.members={};
 if(!db.settings.permissions.memberMap||typeof db.settings.permissions.memberMap!=='object')db.settings.permissions.memberMap={};
 if(!db.settings.permissions.masterName)db.settings.permissions.masterName='Seenu';
@@ -881,7 +884,7 @@ function localSyncRecords(){
    out[key]={collection:'custom',data:{...clone(item),sectionId:sec.id},
     allowedUids:allowedFor(key,'custom:'+sec.id,item)}}
  out['settings_family']={collection:'settings',
-  data:{familyName:db.settings.familyName||'',permissions:clone(permSettings())},
+  data:{familyName:db.settings.familyName||'',permissions:clone(permSettings()),takeoutSync:clone(takeoutSettings())},
   allowedUids:allowedFor('settings_family','settings',{})};
  return out}
 function applyRemoteDocs(docs){
@@ -918,6 +921,9 @@ function applyRemoteDocs(docs){
     if(r.data.permissions&&typeof r.data.permissions==='object'&&
      syncHash(db.settings.permissions||{})!==syncHash(r.data.permissions)){
      db.settings.permissions=clone(r.data.permissions);changed=true}
+    if(r.data.takeoutSync&&typeof r.data.takeoutSync==='object'&&
+     syncHash(db.settings.takeoutSync||{})!==syncHash(r.data.takeoutSync)){
+     db.settings.takeoutSync=clone(r.data.takeoutSync);changed=true}
     syncMeta.hashes[key]=hash;syncMeta.stamps[key]=Math.max(stamp,syncMeta.stamps[key]||0);
     syncMeta.data[key]=clone(r.data);syncMeta.cols[key]='settings'}
    continue}
@@ -1844,7 +1850,7 @@ function memTileHtml(m,i){
  return `<button type="button" class="memtile${m.featured?' featured':''}" data-mem-open="${esc(m.id)}" aria-label="${esc(memCaption(m))}">
   ${src?`<img src="${esc(src)}" alt="${esc(memCaption(m))}" loading="lazy" style="height:${h}px" onerror="this.outerHTML='<span class=&quot;memnoimg&quot; style=&quot;height:${h}px&quot;>📸</span>'">`
        :`<span class="memnoimg" style="height:${h}px">📸</span>`}
-  ${m.featured?'<span class="memstar">⭐</span>':''}
+  ${m.featured?'<span class="memstar">⭐</span>':''}${isTakeoutMemory(m)?'<span class="memsource">TAKEOUT</span>':''}
   <span class="memcap"><b>${esc(memCaption(m))}</b><small>${esc([m.date?fmtDate(m.date):'',m.place||''].filter(Boolean).join(' · '))}</small></span></button>`}
 function memOnThisDay(){
  const today=localToday(),md=today.slice(5),yr=+today.slice(0,4);
@@ -1867,6 +1873,88 @@ function memFiltered(){
   if(memYear!=='All'&&String(m.date||'').slice(0,4)!==memYear)return false;
   if(q&&!searchText(memCaption(m),m.place,m.album,memPeople(m),memTags(m),m.date,m.note).includes(q))return false;
   return true})}
+
+// ---- v51 Google Photos Takeout sync (Muse-assisted, honest PWA limits) ----
+// Browser drive.file cannot unzip/read the 820.86 GB Takeout ZIPs. Saving a
+// selection creates a pending request (backed up + Family-Synced in settings).
+// Muse extracts ONLY selected copies to Drive Family One/Memories plus an
+// optional takeout-manifest.json; Import below pulls prepared copies in with
+// Drive-file-ID + manifest duplicate guard. Originals are never moved/deleted.
+const TAKEOUT_TOTALS={files:383,size:'820.86 GB',items:'about 14,008'};
+let takeoutView='card',takeoutMode='latest',takeoutError='';
+function takeoutSettings(){if(!db.settings.takeoutSync||typeof db.settings.takeoutSync!=='object')db.settings.takeoutSync={requests:[]};
+ if(!Array.isArray(db.settings.takeoutSync.requests))db.settings.takeoutSync.requests=[];return db.settings.takeoutSync}
+const takeoutRequests=()=>[...takeoutSettings().requests].sort((a,b)=>(+b.createdAt||0)-(+a.createdAt||0));
+const takeoutActive=()=>takeoutRequests().find(r=>['pending','preparing','paused','ready'].includes(r.status))||null;
+const isTakeoutMemory=m=>!!m&&(m.source==='takeout'||m.takeout===true||!!m.takeoutId);
+const takeoutCopiedCount=()=>memAll().filter(isTakeoutMemory).length;
+function takeoutLabel(r){return r.mode==='latest'?'Latest 100 photos':r.mode==='year'?('Year '+r.year):('Album: '+r.album)}
+function takeoutStatusText(r){return{pending:'⏳ Pending — Muse will prepare selected copies',preparing:'🛠️ Muse is preparing copies in Drive Memories',paused:'⏸️ Paused — resume anytime',ready:'✅ Copies ready in Drive — tap Import prepared copies',completed:'✅ Completed',cancelled:'Cancelled'}[r.status]||r.status}
+function takeoutCardHtml(){
+ const req=takeoutActive(),last=takeoutRequests()[0],copied=takeoutCopiedCount();
+ const canManage=permIsMasterViewer();
+ let inner='';
+ if(takeoutView==='choose'&&canManage){
+  inner=`<div class="takeoutchoices" role="radiogroup" aria-label="Choose Takeout batch">
+   ${[['latest','🆕 Latest 100 photos','Recommended first batch'],['year','📅 One year','Copied in batches of 100'],['album','📁 One album','Copied in batches of 100']].map(x=>
+   `<button type="button" class="takeoutchoice ${takeoutMode===x[0]?'on':''}" data-takeout-mode="${x[0]}" aria-pressed="${takeoutMode===x[0]}"><b>${x[1]}</b><small>${x[2]}</small></button>`).join('')}</div>
+   ${takeoutMode==='year'?`<label>Year</label><input id="takeoutYear" inputmode="numeric" maxlength="4" placeholder="e.g. 2026" value="">`:''}
+   ${takeoutMode==='album'?`<label>Album name (exact Google Photos album)</label><input id="takeoutAlbum" maxlength="80" placeholder="e.g. Harini Birthday">`:''}
+   <label class="takeoutcheck"><input type="checkbox" id="takeoutVideos"> Include videos <small>(off by default — videos use much more space)</small></label>
+   <label>Visible to</label><select id="takeoutVisibility"><option value="family">👨‍👩‍👧‍👦 Whole family</option><option value="only">🔒 Only me (Master)</option></select>
+   ${takeoutError?`<p class="takeouterror" role="alert">${esc(takeoutError)}</p>`:''}
+   <p class="hint">⚠️ Full Takeout is ${TAKEOUT_TOTALS.size}. Only this selection is copied, in batches of 100. Originals stay in Takeout; nothing is deleted.</p>
+   <button type="button" class="primary" id="takeoutSave">Save sync request</button>
+   <button type="button" class="ghost" id="takeoutBack">‹ Back</button>`;
+ }else if(req){
+  const c=req.counts||{};
+  inner=`<p><b>${esc(takeoutLabel(req))}</b>${req.includeVideos?' · videos included':' · photos only'} · batch 100</p>
+   <p class="takeoutstatus">${esc(takeoutStatusText(req))}</p>
+   <div class="takeoutcounts"><span>Copied<b>${+c.copied||0}</b></span><span>Duplicates skipped<b>${+c.skipped||0}</b></span><span>Failed / retry<b>${+c.failed||0}</b></span></div>
+   ${req.currentFile?`<p class="hint">Current: ${esc(req.currentFile)}</p>`:''}
+   <p class="hint">This web app cannot unzip Takeout ZIPs directly. Muse extracts selected copies to <b>Drive → Family One → Memories</b>; then Import brings them here. Counts update only from prepared/imported copies — never guessed.</p>
+   ${canManage&&req.status!=='paused'?`<button type="button" class="ghost" id="takeoutPause">⏸️ Pause request</button>`:''}
+   ${canManage&&req.status==='paused'?`<button type="button" class="primary" id="takeoutResume">▶️ Resume request</button>`:''}
+   <button type="button" class="primary" id="takeoutImport">⬇️ Import prepared copies from Drive Memories</button>
+   ${canManage?`<button type="button" class="ghost" id="takeoutCancel">Cancel request</button>`:''}`;
+ }else{
+  inner=`<p><b>${TAKEOUT_TOTALS.files} files · ${TAKEOUT_TOTALS.size} · ${TAKEOUT_TOTALS.items} items</b> in Drive Takeout.</p>
+   <p class="hint">${copied?copied+' Takeout photo(s) already in Memories.':'No Takeout photos copied yet.'} ${last&&last.status==='completed'?'Last request completed: '+esc(takeoutLabel(last))+'.':''}</p>
+   <p class="hint">Originals stay in Takeout. Selected copies go to Drive → Family One → Memories. Duplicate guard on. Only Master can delete; member permissions apply.</p>
+   ${canManage?`<button type="button" class="primary" id="takeoutStart">☁️ Sync from Takeout</button>`
+    :`<p class="hint">🔒 Only Master can start a Takeout sync. Shared copies will appear here.</p>`}
+   <button type="button" class="ghost" id="takeoutImport">⬇️ Import prepared copies from Drive Memories</button>`;
+ }
+ return `<div class="settingsbox takeoutbox" id="takeoutBox"><h3>☁️ Google Photos Takeout</h3>${inner}</div>`}
+function takeoutSaveRequest(){
+ if(!permIsMasterViewer()){toast('🔒 Only Master can start Takeout sync');return}
+ const year=(document.getElementById('takeoutYear')?.value||'').trim();
+ const album=(document.getElementById('takeoutAlbum')?.value||'').trim();
+ if(takeoutMode==='year'&&!/^(19|20)\d{2}$/.test(year)){takeoutError='Enter a valid 4-digit year, e.g. 2026.';render();return}
+ if(takeoutMode==='album'&&album.length<2){takeoutError='Enter the exact album name.';render();return}
+ takeoutError='';
+ const req={id:'takeout-'+uid(),mode:takeoutMode,year:takeoutMode==='year'?year:'',album:takeoutMode==='album'?album:'',
+  limit:takeoutMode==='latest'?100:0,batchSize:100,includeVideos:!!document.getElementById('takeoutVideos')?.checked,
+  visibility:document.getElementById('takeoutVisibility')?.value==='only'?'only':'family',
+  status:'pending',counts:{copied:0,skipped:0,failed:0},currentFile:'',createdAt:Date.now(),updatedAt:Date.now(),createdBy:permMasterName()};
+ takeoutSettings().requests.unshift(req);takeoutView='card';save();render();
+ toast('Takeout request saved ✓ Tell Muse: prepare '+takeoutLabel(req))}
+function takeoutUpdateRequest(patch){const r=takeoutActive();if(!r||!permIsMasterViewer())return;
+ Object.assign(r,patch,{updatedAt:Date.now()});save();render()}
+function bindTakeout(){
+ const start=document.getElementById('takeoutStart');
+ if(start)start.onclick=()=>{takeoutView='choose';takeoutError='';render()};
+ document.querySelectorAll('[data-takeout-mode]').forEach(b=>b.onclick=()=>{takeoutMode=b.dataset.takeoutMode;takeoutError='';render()});
+ const back=document.getElementById('takeoutBack');if(back)back.onclick=()=>{takeoutView='card';takeoutError='';render()};
+ const saveBtn=document.getElementById('takeoutSave');if(saveBtn)saveBtn.onclick=takeoutSaveRequest;
+ const pause=document.getElementById('takeoutPause');if(pause)pause.onclick=()=>{takeoutUpdateRequest({status:'paused'});toast('Takeout request paused ⏸️')};
+ const resume=document.getElementById('takeoutResume');if(resume)resume.onclick=()=>{takeoutUpdateRequest({status:'pending'});toast('Takeout request resumed ▶️ Tell Muse to continue')};
+ const cancel=document.getElementById('takeoutCancel');
+ if(cancel)cancel.onclick=()=>{if(confirm('Cancel this Takeout request? Copied photos and Takeout originals stay safe.')){
+  takeoutUpdateRequest({status:'cancelled'});toast('Takeout request cancelled')}};
+ const imp=document.getElementById('takeoutImport');if(imp)imp.onclick=()=>memImportFromDrive(imp);
+}
+
 function memoriesScreenHtml(){
  const list=memAll(),filtered=memFiltered();
  memCurrentIds=filtered.map(m=>m.id);
@@ -1897,7 +1985,7 @@ function memoriesScreenHtml(){
     const label=k==='no-date'?'No date':new Date(k+'-15T00:00:00').toLocaleDateString('en-IN',{month:'long',year:'numeric'});
     return `<h3>${esc(label)}</h3><div class="memmasonry">${groups[k].map((m,i)=>memTileHtml(m,i)).join('')}</div>`}).join('')}}
  const otd=memOnThisDay();
- return `<button class="primary" data-add="memories">+ Add memory</button>
+ return `${takeoutCardHtml()}<button class="primary" data-add="memories">+ Add memory</button>
  ${otd.length&&list.length?`<button type="button" class="memotd" data-mem-open="${esc(otd[0].id)}">🕰️ <b>On this day</b> · ${esc(memCaption(otd[0]))} — ${+localToday().slice(0,4)-+String(otd[0].date).slice(0,4)} year(s) ago${otd.length>1?' · '+otd.length+' photos':''} ›</button>`:''}
  ${list.length?`<input id="memSearch" type="search" placeholder="🔍 Search memories — caption, place, person, tag…" aria-label="Search memories" value="${esc(memQ)}">
  <div class="chips wrapchips">${[['timeline','🕰️ Timeline'],['albums','📁 Albums'],['people','👨‍👩‍👧 People'],['events','🎉 Events'],['years','📅 Years']].map(x=>chip('data-mem-mode',x[0],x[1],memMode===x[0])).join('')}</div>
@@ -1918,7 +2006,7 @@ function openMemory(id){
   const src=memThumbSrc(m,true),link=docLink(m);
   sheet.innerHTML=`<div class="panel memdetail"><h2>📸 ${esc(memCaption(m))}</h2>
   <div class="memstage" id="memStage">${src?`<img src="${esc(src)}" alt="${esc(memCaption(m))}" onerror="this.outerHTML='<span class=&quot;memnoimg big&quot;>📸</span>'">`:'<span class="memnoimg big">📸</span>'}
-   ${m.featured?'<span class="memstar">⭐ Featured</span>':''}</div>
+   ${m.featured?'<span class="memstar">⭐ Featured</span>':''}${isTakeoutMemory(m)?'<span class="memsource">TAKEOUT</span>':''}</div>
   <div class="memnav"><button type="button" class="ghost" id="memPrev" ${idx<=0?'disabled':''}>‹ Prev</button>
    <span>${idx+1} of ${ids.length}</span>
    <button type="button" class="ghost" id="memNext" ${idx>=ids.length-1?'disabled':''}>Next ›</button></div>
@@ -1971,19 +2059,53 @@ async function memImportFromDrive(btn){
   db.settings.builtinFolders.memories={driveFolderId:folder.id,
    driveFolderLink:folder.webViewLink||('https://drive.google.com/drive/folders/'+folder.id)};
   const children=await listDriveChildren(folder.id);
+  // Optional Muse manifest: takeout-manifest.json in Memories with
+  // {requestId,items:[{fileName,driveFileId,takeoutId,caption,date,place,people,album,tags,visibility}]}
+  let manifest=null;
+  const mf=children.find(c=>String(c.name||'').toLowerCase()==='takeout-manifest.json');
+  if(mf){try{const r=await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(mf.id)+'?alt=media');
+   if(r.ok)manifest=await r.json()}catch{}}
+  const metaById={},metaByName={};
+  for(const it of (manifest&&Array.isArray(manifest.items)?manifest.items:[])){
+   if(it.driveFileId)metaById[String(it.driveFileId)]=it;
+   if(it.fileName)metaByName[String(it.fileName).toLowerCase()]=it}
+  const req=takeoutActive();
   const have=new Set((db.memories||[]).map(m=>String(m.driveFileId||'')));
-  let added=0;
+  const haveTakeout=new Set((db.memories||[]).map(m=>String(m.takeoutId||'')).filter(Boolean));
+  const haveNameSize=new Set((db.memories||[]).map(m=>String(m.fileName||'').toLowerCase()+'|'+(+m.size||0)));
+  let added=0,skipped=0,failed=0;
   for(const c of children){
-   if(!c.id||have.has(String(c.id)))continue;
-   if(c.mimeType&&!/^image\//.test(c.mimeType))continue;
-   const link=c.webViewLink||('https://drive.google.com/file/d/'+c.id+'/view');
-   db.memories.unshift({id:uid(),name:driveRecordBaseName(c.name),caption:driveRecordBaseName(c.name),
-    date:String(c.createdTime||c.modifiedTime||'').slice(0,10)||localToday(),place:'',people:[],album:'Family',tags:[],
-    shared:true,onThisDay:true,featured:false,link,driveLink:link,driveFileId:c.id,driveFolderId:folder.id,
-    fileName:c.name||'',mimeType:c.mimeType||'',size:+c.size||0,source:'drive-import',createdAt:Date.now()});
-   added++}
+   if(!c.id||String(c.name||'').toLowerCase()==='takeout-manifest.json')continue;
+   const isImg=c.mimeType&&/^image\//.test(c.mimeType),isVid=c.mimeType&&/^video\//.test(c.mimeType);
+   if(!isImg&&!(isVid&&(req&&req.includeVideos)))continue;
+   const meta=metaById[String(c.id)]||metaByName[String(c.name||'').toLowerCase()]||null;
+   if(have.has(String(c.id))||(meta&&meta.takeoutId&&haveTakeout.has(String(meta.takeoutId)))||
+      haveNameSize.has(String(c.name||'').toLowerCase()+'|'+(+c.size||0))){skipped++;continue}
+   try{
+    const link=c.webViewLink||('https://drive.google.com/file/d/'+c.id+'/view');
+    const only=(meta&&meta.visibility==='only')||(req&&req.visibility==='only'&&meta);
+    db.memories.unshift({id:uid(),name:(meta&&meta.caption)||driveRecordBaseName(c.name),
+     caption:(meta&&meta.caption)||driveRecordBaseName(c.name),
+     date:(meta&&meta.date)||String(c.createdTime||c.modifiedTime||'').slice(0,10)||localToday(),
+     place:(meta&&meta.place)||'',people:(meta&&Array.isArray(meta.people))?meta.people:[],
+     album:(meta&&meta.album)||(req&&req.mode==='album'?req.album:'Family'),
+     tags:(meta&&Array.isArray(meta.tags))?meta.tags:['takeout'],
+     shared:!only,...(only?{_vis:{mode:'only',members:[]}}:{}),
+     onThisDay:true,featured:false,link,driveLink:link,driveFileId:c.id,driveFolderId:folder.id,
+     fileName:c.name||'',mimeType:c.mimeType||'',size:+c.size||0,
+     source:meta?'takeout':'drive-import',takeout:!!meta,takeoutId:(meta&&meta.takeoutId)||'',
+     takeoutRequestId:(meta&&meta.requestId)||(manifest&&manifest.requestId)||(req&&req.id)||'',
+     createdAt:Date.now()});
+    have.add(String(c.id));added++;
+   }catch{failed++}}
+  if(req&&permIsMasterViewer()){
+   req.counts={copied:(+req.counts?.copied||0)+added,skipped:(+req.counts?.skipped||0)+skipped,
+    failed:(+req.counts?.failed||0)+failed};
+   if(added&&req.status!=='paused')req.status='ready';
+   req.updatedAt=Date.now()}
   save();render();
-  toast(added?'Imported '+added+' photo(s) from Drive Memories ✓':'No new photos in Drive Memories folder');
+  toast(added?('Imported '+added+' prepared cop'+(added>1?'ies':'y')+' ✓'+(skipped?' · '+skipped+' duplicate(s) skipped':''))
+   :(skipped?'No new copies — '+skipped+' duplicate(s) skipped':'No prepared copies in Drive Memories yet'));
  }catch(e){
   const msg=String(e&&e.message||e).includes('gis_just_loaded')
    ?'Google sign-in is ready now. Tap Import again.':friendlyDriveError(e);
@@ -2001,7 +2123,8 @@ function bindMemories(){
  const cf=document.getElementById('memClearFilters');
  if(cf)cf.onclick=()=>{memPerson='All';memAlbum='All';memYear='All';memQ='';render()};
  const imp=document.getElementById('memImportDrive');
- if(imp)imp.onclick=()=>memImportFromDrive(imp)}
+ if(imp)imp.onclick=()=>memImportFromDrive(imp);
+ bindTakeout()}
 async function memMakeThumb(file){
  try{
   const bmp=await createImageBitmap(file).catch(()=>null);
@@ -2023,7 +2146,7 @@ async function memMakeThumb(file){
    max=Math.round(max*.7);q=Math.max(.45,q-.12)}
   return{thumb:out.length<=140000?out:'',thumbW:w,thumbH:h};
  }catch(e){return{thumb:'',thumbW:0,thumbH:0}}}
-window.FamilyOneMemories={memAll,memFiltered,memOnThisDay,memThumbSrc,openMemory};
+window.FamilyOneMemories={memAll,memFiltered,memOnThisDay,memThumbSrc,openMemory,memImportFromDrive,takeoutRequests,takeoutActive,isTakeoutMemory};
 
 const screens=[['home','🏠','Home'],['money','💰','Money'],['family','👨‍👩‍👧','Family'],['docs','📁','Documents'],['reminders','🔔','Reminders'],['medical','🏥','Medical'],['health','❤️','Health Sync'],['growth','📈','Child Growth'],['memories','📸','Photos & Memories'],['school','🎒','School'],['settings','⚙️','Settings'],['permissions','🔐','Member Permissions'],['member','👤','Family member'],['trash','🗑️','Trash']];
 const totals=(list=visList('money'))=>{let i=0,e=0;list.forEach(m=>m.type==='income'?i+=+m.amount:e+=+m.amount);return{i,e,b:i-e}};
@@ -3786,6 +3909,11 @@ function mergeBackup(raw){
  if(incoming.settings&&incoming.settings.permissions&&typeof incoming.settings.permissions==='object'){
   const lp=localPerms||{},ip=incoming.settings.permissions;
   db.settings.permissions=(+ip.updatedAt||0)>=(+lp.updatedAt||0)?clone(ip):clone(lp)}
+ if(incoming.settings&&incoming.settings.takeoutSync&&Array.isArray(incoming.settings.takeoutSync.requests)){
+  const byId=new Map((db.settings.takeoutSync?.requests||[]).map(x=>[x.id,x]));
+  for(const r of incoming.settings.takeoutSync.requests)if(r&&r.id){
+   const old=byId.get(r.id);if(!old||(+r.updatedAt||0)>=(+old.updatedAt||0))byId.set(r.id,clone(r))}
+  db.settings.takeoutSync={requests:[...byId.values()]}}
  if(incoming.settings&&incoming.settings.growth&&typeof incoming.settings.growth==='object'){
   if(!db.settings.growth||typeof db.settings.growth!=='object')db.settings.growth={child:'',profiles:{}};
   const lp=db.settings.growth.profiles||{},ip=(incoming.settings.growth.profiles||{});
